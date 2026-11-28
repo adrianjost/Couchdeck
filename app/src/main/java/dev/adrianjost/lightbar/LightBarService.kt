@@ -86,7 +86,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
     // The system does not reliably deliver key repeats to accessibility services, so we repeat ourselves.
     private val holdRepeat = object : Runnable {
         override fun run() {
-            if (holdDir == 0 || !ui.controlling) return
+            if (holdDir == 0) return
             if (adjust(holdDir, held = true)) handler.postDelayed(this, 40)
         }
     }
@@ -221,12 +221,10 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
                     !first -> Unit
                     ui.controlling -> startHold(dir)
                     ui.columns > 1 -> moveSelection(dir, 0)
-                    // Single column: Left/Right is unused while browsing, so adjust straight away.
-                    ui.message == null && ui.lights.isNotEmpty() -> {
-                        ui.param = Param.BRIGHTNESS
-                        ui.controlling = true
-                        startHold(dir)
-                    }
+                    // Single column: Left/Right is free while browsing, so it changes brightness
+                    // right there. This stays in browse mode, so one Back still closes the overlay;
+                    // OK opens the adjust mode for warmth.
+                    ui.message == null && ui.lights.isNotEmpty() -> startHold(dir)
                 }
             }
 
@@ -244,6 +242,8 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
 
     /** Moves the selection one tile sideways ([dx]) or one row up/down ([dy]) in the tile grid. */
     private fun moveSelection(dx: Int, dy: Int) {
+        // A held Left/Right must not carry on adjusting the newly selected light.
+        stopHold()
         val count = ui.lights.size
         if (count == 0) return
         val columns = ui.columns

@@ -186,6 +186,8 @@ private fun Panel(ui: OverlayUiState) {
         val narrow = square && columns == 1
         val gap = if (narrow) "\n" else "   ·   "
         val hint = when {
+            // With one tile per row, Left/Right changes brightness without entering adjust mode.
+            !ui.controlling && columns == 1 -> "◀ ▶  Brightness${gap}OK  More${gap}Hold OK  On/Off"
             !ui.controlling -> "OK  Adjust${gap}Hold OK  On/Off"
             canWarm -> "◀ ▶  Adjust$gap▲ ▼  Warmth${gap}OK  Done"
             else -> "◀ ▶  Adjust${gap}OK  Done${gap}Hold OK  On/Off"

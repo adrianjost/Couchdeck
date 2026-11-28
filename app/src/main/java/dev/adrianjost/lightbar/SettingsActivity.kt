@@ -356,6 +356,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                     Help(
                         "In the overlay\n\n" +
                             "D-Pad: choose a light\n" +
+                            "Left / Right with 1 card per row: brightness\n" +
                             "OK: adjust the light\n" +
                             "Hold OK: on / off\n\n" +
                             "While adjusting\n\n" +

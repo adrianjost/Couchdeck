@@ -14,7 +14,7 @@ Press your trigger button to open the overlay.
 | --- | --- | --- |
 | Browse | D-Pad | Move between the light tiles |
 | Browse | OK | Adjust the selected light |
-| Browse | Left/Right (with 1 card per row) | Shortcut: start adjusting brightness right away |
+| Browse | Left/Right (with 1 card per row) | Change brightness right away, same steps as in adjust mode. You stay in browse mode, so one Back closes the overlay |
 | Adjust | Left/Right | Tap: 1 % steps. Hold: keeps going, slow at the low end and fast higher up, stops at 1 % |
 | Adjust | Up/Down | Switch between brightness and warmth (if the light supports color temperature) |
 | Adjust | OK or Back | Done, back to choosing a light |
