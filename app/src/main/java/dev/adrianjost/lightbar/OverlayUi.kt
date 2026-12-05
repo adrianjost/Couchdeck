@@ -43,6 +43,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.MarqueeSpacing
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.runtime.remember
+import androidx.compose.animation.scaleIn
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -54,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
@@ -75,6 +81,9 @@ private val PanelPadding = 12.dp
 private val TileGap = 10.dp
 /** The focus ring sits this far outside the selected tile. */
 private val RingGap = 4.dp
+
+/** Minimum width of the warmth / option popup in the grid. */
+private val PopupMinWidth = 220.dp
 /** Edge length of one grid cell in the grid layout; smaller only if the grid would not fit. */
 private val GridCell = 64.dp
 /** Narrowest a switch card may get, so its name stays readable. */
@@ -207,6 +216,7 @@ class OverlayUiState {
         }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Label(
     text: String,
@@ -216,13 +226,25 @@ fun Label(
     weight: FontWeight = FontWeight.Normal,
     maxLines: Int = 1,
     align: TextAlign = TextAlign.Start,
+    /** Scroll text that does not fit instead of cutting it off (used on the selected tile). */
+    scroll: Boolean = false,
 ) {
     BasicText(
         text = text,
-        modifier = modifier,
+        modifier = if (scroll) {
+            modifier.basicMarquee(
+                iterations = Int.MAX_VALUE,
+                initialDelayMillis = 700,
+                repeatDelayMillis = 1800,
+                spacing = MarqueeSpacing(24.dp),
+                velocity = 36.dp,
+            )
+        } else {
+            modifier
+        },
         style = TextStyle(color = color, fontSize = size, fontWeight = weight, textAlign = align),
-        maxLines = maxLines,
-        overflow = TextOverflow.Ellipsis,
+        maxLines = if (scroll) 1 else maxLines,
+        overflow = if (scroll) TextOverflow.Clip else TextOverflow.Ellipsis,
     )
 }
 
@@ -287,22 +309,6 @@ private fun Panel(ui: OverlayUiState) {
             val columnsInGrid = ui.gridColumns
             val cell = ((screen - TileGap * (columnsInGrid - 1)) / columnsInGrid).coerceAtMost(GridCell)
             GridTiles(ui, ui.cells, cell)
-            // Warmth and options open below the grid instead of inside the tile, so the grid
-            // never reflows while adjusting.
-            val detail = ui.lights.getOrNull(ui.selected)
-                ?.takeIf { ui.controlling && (it.supportsTemp || it.kind == Kind.SELECT) }
-            AnimatedVisibility(
-                visible = detail != null,
-                enter = expandVertically(spring(dampingRatio = 0.8f, stiffness = 600f)) + fadeIn(tween(150)),
-                exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
-            ) {
-                Box(Modifier.width(cell * columnsInGrid + TileGap * (columnsInGrid - 1))) {
-                    detail?.let {
-                        if (it.kind == Kind.SELECT) OptionRow(it, ui.choice)
-                        else WarmthRow(it, compact = false, dimmed = ui.param != Param.WARMTH)
-                    }
-                }
-            }
         } else Column(
             verticalArrangement = Arrangement.spacedBy(TileGap),
             // A shorter last row lines up with the side of the screen the panel is anchored to.
@@ -360,6 +366,14 @@ private fun Panel(ui: OverlayUiState) {
 /** The tiles of the grid layout, each placed and sized by its [Cell]. */
 @Composable
 private fun GridTiles(ui: OverlayUiState, cells: List<Cell>, cell: Dp) {
+    // Warmth and options float right below the tile (or above it, if there is no room below)
+    // on top of the tiles there, so the grid never reflows while adjusting. The last tile is
+    // kept while the popup fades out.
+    val current = ui.lights.getOrNull(ui.selected)
+        ?.takeIf { ui.controlling && (it.supportsTemp || it.kind == Kind.SELECT) }
+    var detailIndex by remember { mutableIntStateOf(-1) }
+    if (current != null) detailIndex = ui.selected
+    val detail = ui.lights.getOrNull(detailIndex)
     Layout(
         content = {
             ui.lights.forEachIndexed { i, light ->
@@ -372,19 +386,57 @@ private fun GridTiles(ui: OverlayUiState, cells: List<Cell>, cell: Dp) {
                     )
                 }
             }
+            AnimatedVisibility(
+                visible = current != null,
+                enter = fadeIn(tween(120)) + scaleIn(tween(160), initialScale = 0.92f),
+                exit = fadeOut(tween(100)),
+            ) {
+                Box {
+                    detail?.let {
+                        if (it.kind == Kind.SELECT) OptionRow(it, ui.choice)
+                        else WarmthRow(it, compact = false, dimmed = ui.param != Param.WARMTH)
+                    }
+                }
+            }
         },
     ) { measurables, _ ->
         val cellPx = cell.roundToPx()
         val gapPx = TileGap.roundToPx()
         fun span(cells: Int) = cells * cellPx + (cells - 1) * gapPx
-        val placeables = measurables.mapIndexed { i, m ->
+        val placeables = measurables.dropLast(1).mapIndexed { i, m ->
             val c = cells[i]
             m.measure(Constraints.fixed(span(c.w), span(c.h)))
         }
         val columns = ui.gridColumns
         val rows = cells.maxOfOrNull { it.row + it.h } ?: 0
-        layout(span(columns), if (rows == 0) 0 else span(rows)) {
+        val gridWidth = span(columns)
+        val gridHeight = if (rows == 0) 0 else span(rows)
+        val anchor = cells.getOrNull(detailIndex)
+        // At least wide enough for the option text, at most as wide as the grid.
+        val popupWidth = anchor?.let { maxOf(span(it.w), minOf(gridWidth, PopupMinWidth.roundToPx())) } ?: 0
+        val popup = measurables.last().measure(Constraints(maxWidth = popupWidth, minWidth = popupWidth))
+        var popupX = 0
+        var popupY = 0
+        var height = gridHeight
+        if (anchor != null) {
+            val tileX = anchor.col * (cellPx + gapPx)
+            val tileTop = anchor.row * (cellPx + gapPx)
+            val tileBottom = tileTop + span(anchor.h)
+            // Centred under the tile, kept inside the grid.
+            popupX = (tileX + (span(anchor.w) - popupWidth) / 2).coerceIn(0, maxOf(0, gridWidth - popupWidth))
+            // OptionRow and WarmthRow bring 6 dp of top padding, so the visible gap matches the grid.
+            val below = tileBottom + RingGap.roundToPx()
+            val above = tileTop - popup.height - gapPx + RingGap.roundToPx()
+            popupY = when {
+                below + popup.height <= gridHeight -> below
+                above >= 0 -> above
+                else -> below
+            }
+            height = maxOf(gridHeight, popupY + popup.height)
+        }
+        layout(gridWidth, height) {
             placeables.forEachIndexed { i, p -> p.place(cells[i].col * (cellPx + gapPx), cells[i].row * (cellPx + gapPx)) }
+            popup.place(popupX, popupY, zIndex = 1f)
         }
     }
 }
@@ -423,6 +475,9 @@ private fun LightTile(
     Column(
         modifier.graphicsLayer {
             this.alpha = alpha
+            // Fading through an offscreen layer would clip the ring drawn outside the tile
+            // until the fade ends; modulating each draw call keeps it whole.
+            compositingStrategy = CompositingStrategy.ModulateAlpha
             scaleX = scale
             scaleY = scale
         }
@@ -464,7 +519,7 @@ private fun OptionRow(light: Light, choice: Int) {
         Crossfade(option, animationSpec = tween(120), modifier = Modifier.weight(1f), label = "option") {
             Label(
                 it, 14.sp, Ink, Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                FontWeight.Medium, align = TextAlign.Center,
+                FontWeight.Medium, align = TextAlign.Center, scroll = true,
             )
         }
         Label("${choice + 1}/${light.options.size}", 11.sp, Ink.copy(alpha = 0.55f), Modifier.padding(end = 8.dp))
@@ -493,11 +548,13 @@ private fun BrightnessRow(
     val rowAlpha by animateFloatAsState(if (dimmed) 0.45f else 1f, tween(150), label = "rowAlpha")
     // Switches and buttons only show on/off, so they get a lower tile than the light sliders.
     val compact = light.kind != Kind.LIGHT
+    // A select in a grid tile is tall enough to give its option a line of its own.
+    val stacked = fillHeight && light.kind == Kind.SELECT && light.available
     val radius = if (compact) 14.dp else 18.dp
     val shape = RoundedCornerShape(radius)
     Box(
         Modifier
-            .graphicsLayer { alpha = rowAlpha }
+            .graphicsLayer { alpha = rowAlpha; compositingStrategy = CompositingStrategy.ModulateAlpha }
             // Drawn outside the tile's bounds, so selecting a tile does not shift the layout.
             .drawBehind {
                 val gap = RingGap.toPx()
@@ -529,17 +586,26 @@ private fun BrightnessRow(
             .drawBehind { drawRect(fill, size = Size(size.width * fraction, size.height)) }
     ) {
         // Text is drawn twice and clipped at the fill edge: white on the track, dark on the fill.
-        TileContent(light, Color.White, card, mini, Modifier.drawWithContent {
+        TileContent(light, Color.White, card, mini, stacked, selected, Modifier.drawWithContent {
             clipRect(left = size.width * fraction) { this@drawWithContent.drawContent() }
         })
-        TileContent(light, Ink, card, mini, Modifier.drawWithContent {
+        TileContent(light, Ink, card, mini, stacked, selected, Modifier.drawWithContent {
             clipRect(right = size.width * fraction) { this@drawWithContent.drawContent() }
         })
     }
 }
 
 @Composable
-private fun TileContent(light: Light, color: Color, card: Boolean, mini: Boolean, modifier: Modifier) {
+private fun TileContent(
+    light: Light,
+    color: Color,
+    card: Boolean,
+    mini: Boolean,
+    stacked: Boolean,
+    /** Selected tile: names and values that do not fit scroll instead of ending in "…". */
+    scroll: Boolean,
+    modifier: Modifier,
+) {
     val compact = light.kind != Kind.LIGHT
     val nameSize = if (compact) 13.sp else 15.sp
     val valueSize = if (compact) 12.sp else 14.sp
@@ -560,7 +626,7 @@ private fun TileContent(light: Light, color: Color, card: Boolean, mini: Boolean
             Spacer(Modifier.height(4.dp))
             Label(
                 if (!light.available || light.kind == Kind.SELECT) light.valueText else light.name,
-                10.sp, color, Modifier.fillMaxWidth(), FontWeight.Medium, align = TextAlign.Center,
+                10.sp, color, Modifier.fillMaxWidth(), FontWeight.Medium, align = TextAlign.Center, scroll = scroll,
             )
         }
         return
@@ -579,10 +645,32 @@ private fun TileContent(light: Light, color: Color, card: Boolean, mini: Boolean
                     colorFilter = ColorFilter.tint(color),
                 )
                 Spacer(Modifier.weight(1f))
-                Label(light.valueText, valueSize, color)
+                Spacer(Modifier.width(8.dp))
+                Label(light.valueText, valueSize, color, scroll = scroll)
             }
             Spacer(Modifier.weight(1f))
-            Label(light.name, nameSize, color, weight = FontWeight.Medium)
+            Label(light.name, nameSize, color, weight = FontWeight.Medium, scroll = scroll)
+        }
+        return
+    }
+    if (stacked && !card) {
+        // Two lines: the name small on top, the picked option below it with the full width.
+        Row(
+            modifier = modifier.fillMaxSize().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Image(
+                painter = painterResource(light.icon),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                colorFilter = ColorFilter.tint(color),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Label(light.name, 11.sp, color.copy(alpha = 0.75f), scroll = scroll)
+                Spacer(Modifier.height(2.dp))
+                Label(light.valueText, 14.sp, color, weight = FontWeight.Medium, scroll = scroll)
+            }
         }
         return
     }
@@ -597,7 +685,7 @@ private fun TileContent(light: Light, color: Color, card: Boolean, mini: Boolean
             colorFilter = ColorFilter.tint(color),
         )
         Spacer(Modifier.width(10.dp))
-        Label(light.name, nameSize, color, Modifier.weight(1f), FontWeight.Medium)
+        Label(light.name, nameSize, color, Modifier.weight(1f), FontWeight.Medium, scroll = scroll)
         Spacer(Modifier.width(8.dp))
         Label(light.valueText, valueSize, color)
     }
@@ -611,7 +699,7 @@ private fun WarmthRow(light: Light, compact: Boolean, dimmed: Boolean) {
     Box(
         Modifier
             .padding(top = 6.dp)
-            .graphicsLayer { alpha = rowAlpha }
+            .graphicsLayer { alpha = rowAlpha; compositingStrategy = CompositingStrategy.ModulateAlpha }
             .fillMaxWidth()
             .height(40.dp)
             .clip(shape)

@@ -60,7 +60,7 @@ With **Look → Layout → Grid** the overlay works like the control centers on 
 | L | 2 × 2 | A light as a big card |
 | Wide | whole row | Light sliders (default for lights) |
 
-Tiles are placed in your order, each at the first free spot that fits, so small tiles move up into gaps a bigger tile left. The D-Pad moves to the nearest tile in that direction. On a Wide tile Left/Right adjusts right away, like in a one-per-row list. Warmth and select options open below the grid, so it never reflows. **Preview** on the Look page shows the overlay without taking over the remote, so you can watch size and layout changes live.
+Tiles are placed in your order, each at the first free spot that fits, so small tiles move up into gaps a bigger tile left. The D-Pad moves to the nearest tile in that direction. On a Wide tile Left/Right adjusts right away, like in a one-per-row list. Warmth and select options open right below the tile (above it if there is no room), on top of the tiles there, so the grid never reflows. On the selected tile, names and values that do not fit scroll. **Preview** on the Look page shows the overlay without taking over the remote, so you can watch size and layout changes live.
 
 ## Backup
 
