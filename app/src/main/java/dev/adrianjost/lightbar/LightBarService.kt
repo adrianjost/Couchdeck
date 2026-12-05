@@ -531,6 +531,9 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
         }
     }
 
+    /** Whether the overlay is currently shown as a preview for the settings screen. */
+    val isPreviewing: Boolean get() = previewing && overlay != null && !hiding
+
     /** Ends a running preview, e.g. when the settings screen goes away. */
     fun endPreview() {
         if (previewing) hide()

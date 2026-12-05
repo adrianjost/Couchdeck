@@ -7,6 +7,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -21,6 +22,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -49,6 +51,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,10 +82,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.IOException
 
 /** The only screen of the app: connection, light/switch selection, layout and trigger button. */
+private const val RAIL_SETTLE_MS = 160L
+
 class SettingsActivity : ComponentActivity(), HaClient.Listener {
 
     private lateinit var prefs: Prefs
@@ -119,6 +127,14 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
 
     /** Settings page shown next to the navigation rail. */
     private var page by mutableStateOf(Page.ITEMS)
+
+    /** Rail entry with the focus; becomes [page] once the focus rests there for a moment. */
+    private var railFocus by mutableStateOf(Page.ITEMS)
+
+    /** Whether the focus is inside the page content (Back then returns to the rail). */
+    private var inContent by mutableStateOf(false)
+
+    private val railRequesters = Page.entries.associateWith { FocusRequester() }
 
     /** Area name per entity id, if Home Assistant shared its registries. */
     private val areaOf = mutableStateMapOf<String, String>()
@@ -362,8 +378,23 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
 
     @Composable
     private fun Screen() {
-        val first = remember { FocusRequester() }
-        LaunchedEffect(Unit) { first.requestFocus() }
+        LaunchedEffect(Unit) { railRequesters.getValue(page).requestFocus() }
+        // Composing a page (the Add page lists every entity) takes a moment, so the page only
+        // switches once the focus rests on an entry; held or quick presses glide past instead
+        // of stalling the D-Pad and then jumping several entries.
+        LaunchedEffect(railFocus) {
+            delay(RAIL_SETTLE_MS)
+            page = railFocus
+        }
+        // Back: end a running preview first, then go from the content to the rail, then leave.
+        BackHandler {
+            val service = LightBarService.instance
+            when {
+                service?.isPreviewing == true -> service.endPreview()
+                inContent -> railRequesters.getValue(page).requestFocus()
+                else -> finish()
+            }
+        }
 
         Row(
             Modifier.fillMaxSize().background(Color(0xFF0B0E11)).padding(horizontal = 40.dp, vertical = 28.dp)
@@ -372,15 +403,18 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
             // whichever entry happens to be level with it.
             Column(Modifier.width(184.dp).focusRestorer().focusGroup()) {
                 Label("Couchdeck", 24.sp, Color.White, Modifier.padding(start = 14.dp, bottom = 18.dp), FontWeight.SemiBold)
-                Page.entries.forEachIndexed { i, entry ->
-                    RailEntry(entry, if (i == 0) Modifier.focusRequester(first) else Modifier)
+                Page.entries.forEach { entry ->
+                    RailEntry(entry, Modifier.focusRequester(railRequesters.getValue(entry)))
                 }
             }
 
             Spacer(Modifier.width(28.dp))
 
             key(page) {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
+                Column(
+                    Modifier.weight(1f).onFocusChanged { inContent = it.hasFocus }
+                        .verticalScroll(rememberScrollState()).padding(horizontal = 4.dp)
+                ) {
                     Label(page.label, 20.sp, Color.White, Modifier.padding(start = 4.dp, top = 6.dp, bottom = 8.dp), FontWeight.SemiBold)
                     when (page) {
                         Page.ITEMS -> ItemsPage()
@@ -389,7 +423,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                         Page.REMOTE -> RemotePage()
                         Page.CONNECTION -> ConnectionPage()
                         Page.BACKUP -> BackupPage()
-                        Page.HELP -> Help(HELP_TEXT)
+                        Page.HELP -> HelpPage()
                     }
                     Spacer(Modifier.height(24.dp))
                 }
@@ -417,6 +451,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
         var focused by remember { mutableStateOf(false) }
         val current = page == entry
         val focusManager = LocalFocusManager.current
+        val scope = rememberCoroutineScope()
         val shape = RoundedCornerShape(12.dp)
         val background by animateColorAsState(
             when {
@@ -435,11 +470,16 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                 .border(2.dp, if (focused) Color.White else Color.Transparent, shape)
                 .onFocusChanged {
                     focused = it.isFocused
-                    if (it.isFocused) page = entry
+                    if (it.isFocused) railFocus = entry
                 }
                 .clickable(remember { MutableInteractionSource() }, indication = null) {
                     page = entry
-                    focusManager.moveFocus(FocusDirection.Right)
+                    // Let the page compose before handing it the focus.
+                    scope.launch {
+                        withFrameNanos {}
+                        withFrameNanos {}
+                        focusManager.moveFocus(FocusDirection.Right)
+                    }
                 }
                 .padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -951,6 +991,31 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
     @Composable
     private fun Note(text: String) {
         Label(text, 13.sp, Color.White.copy(alpha = 0.6f), Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp))
+    }
+
+    @Composable
+    private fun HelpPage() {
+        // Plain text takes no focus, so the remote could not scroll it. Every paragraph is a
+        // focus stop instead; moving onto one scrolls it into view.
+        // The text alternates heading and body paragraphs.
+        HELP_TEXT.split("\n\n").chunked(2).forEach { (heading, body) ->
+            var focused by remember { mutableStateOf(false) }
+            val shape = RoundedCornerShape(12.dp)
+            Column(
+                Modifier
+                    .padding(vertical = 2.dp)
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(if (focused) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+                    .border(2.dp, if (focused) Color.White.copy(alpha = 0.5f) else Color.Transparent, shape)
+                    .onFocusChanged { focused = it.isFocused }
+                    .focusable()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Label(heading, 15.sp, Color.White, Modifier.padding(bottom = 4.dp), FontWeight.Medium)
+                Help(body)
+            }
+        }
     }
 
     @Composable
