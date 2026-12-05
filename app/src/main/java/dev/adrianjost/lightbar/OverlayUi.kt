@@ -256,12 +256,21 @@ private fun BrightnessRow(light: Light, selected: Boolean, card: Boolean, dimmed
         if (selected) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f), tween(80), label = "track",
     )
     val rowAlpha by animateFloatAsState(if (dimmed) 0.45f else 1f, tween(150), label = "rowAlpha")
-    val shape = RoundedCornerShape(18.dp)
+    // Switches and buttons only show on/off, so they get a lower tile than the light sliders.
+    val compact = light.kind != Kind.LIGHT
+    val shape = RoundedCornerShape(if (compact) 14.dp else 18.dp)
     Box(
         Modifier
             .graphicsLayer { alpha = rowAlpha }
             .fillMaxWidth()
-            .height(if (card) 104.dp else 56.dp)
+            .height(
+                when {
+                    card && compact -> 64.dp
+                    card -> 104.dp
+                    compact -> 40.dp
+                    else -> 56.dp
+                }
+            )
             .clip(shape)
             .background(track)
             .drawBehind { drawRect(fill, size = Size(size.width * fraction, size.height)) }
@@ -279,38 +288,44 @@ private fun BrightnessRow(light: Light, selected: Boolean, card: Boolean, dimmed
 
 @Composable
 private fun TileContent(light: Light, color: Color, card: Boolean, modifier: Modifier) {
+    val compact = light.kind != Kind.LIGHT
+    val nameSize = if (compact) 13.sp else 15.sp
+    val valueSize = if (compact) 12.sp else 14.sp
     if (card) {
         // Card: icon and value on top, name along the bottom.
-        Column(modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Column(
+            modifier.fillMaxSize()
+                .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 8.dp else 12.dp)
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Image(
                     painter = painterResource(light.icon),
                     contentDescription = null,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(if (compact) 18.dp else 24.dp),
                     colorFilter = ColorFilter.tint(color),
                 )
                 Spacer(Modifier.weight(1f))
-                Label(light.valueText, 14.sp, color)
+                Label(light.valueText, valueSize, color)
             }
             Spacer(Modifier.weight(1f))
-            Label(light.name, 15.sp, color, weight = FontWeight.Medium)
+            Label(light.name, nameSize, color, weight = FontWeight.Medium)
         }
         return
     }
     Row(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
+        modifier = modifier.fillMaxSize().padding(horizontal = if (compact) 14.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Image(
             painter = painterResource(light.icon),
             contentDescription = null,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(if (compact) 18.dp else 22.dp),
             colorFilter = ColorFilter.tint(color),
         )
         Spacer(Modifier.width(10.dp))
-        Label(light.name, 15.sp, color, Modifier.weight(1f), FontWeight.Medium)
+        Label(light.name, nameSize, color, Modifier.weight(1f), FontWeight.Medium)
         Spacer(Modifier.width(8.dp))
-        Label(light.valueText, 14.sp, color)
+        Label(light.valueText, valueSize, color)
     }
 }
 
