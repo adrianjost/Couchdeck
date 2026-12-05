@@ -386,12 +386,14 @@ private fun GridTiles(ui: OverlayUiState, cells: List<Cell>, cell: Dp) {
                     )
                 }
             }
-            AnimatedVisibility(
-                visible = current != null,
-                enter = fadeIn(tween(120)) + scaleIn(tween(160), initialScale = 0.92f),
-                exit = fadeOut(tween(100)),
-            ) {
-                Box {
+            // Always present as the last child (AnimatedVisibility alone emits nothing while
+            // hidden, which would make the last tile take the popup's place).
+            Box {
+                AnimatedVisibility(
+                    visible = current != null,
+                    enter = fadeIn(tween(120)) + scaleIn(tween(160), initialScale = 0.92f),
+                    exit = fadeOut(tween(100)),
+                ) {
                     detail?.let {
                         if (it.kind == Kind.SELECT) OptionRow(it, ui.choice)
                         else WarmthRow(it, compact = false, dimmed = ui.param != Param.WARMTH)
@@ -548,8 +550,9 @@ private fun BrightnessRow(
     val rowAlpha by animateFloatAsState(if (dimmed) 0.45f else 1f, tween(150), label = "rowAlpha")
     // Switches and buttons only show on/off, so they get a lower tile than the light sliders.
     val compact = light.kind != Kind.LIGHT
-    // A select in a grid tile is tall enough to give its option a line of its own.
-    val stacked = fillHeight && light.kind == Kind.SELECT && light.available
+    // Grid tiles of switches, buttons and selects are tall enough for two lines, so the name
+    // and the value each get the full width.
+    val stacked = fillHeight && compact
     val radius = if (compact) 14.dp else 18.dp
     val shape = RoundedCornerShape(radius)
     Box(
@@ -654,7 +657,9 @@ private fun TileContent(
         return
     }
     if (stacked && !card) {
-        // Two lines: the name small on top, the picked option below it with the full width.
+        // Two lines with the full width each. On a select the picked option is the main line
+        // and the name sits small above it; on switches and buttons the name is the main line
+        // and the state (On / Off, Press, ✓) sits small below it.
         Row(
             modifier = modifier.fillMaxSize().padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -667,9 +672,15 @@ private fun TileContent(
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Label(light.name, 11.sp, color.copy(alpha = 0.75f), scroll = scroll)
-                Spacer(Modifier.height(2.dp))
-                Label(light.valueText, 14.sp, color, weight = FontWeight.Medium, scroll = scroll)
+                if (light.kind == Kind.SELECT && light.available) {
+                    Label(light.name, 11.sp, color.copy(alpha = 0.75f), scroll = scroll)
+                    Spacer(Modifier.height(2.dp))
+                    Label(light.valueText, 14.sp, color, weight = FontWeight.Medium, scroll = scroll)
+                } else {
+                    Label(light.name, 14.sp, color, weight = FontWeight.Medium, scroll = scroll)
+                    Spacer(Modifier.height(2.dp))
+                    Label(light.valueText, 11.sp, color.copy(alpha = 0.75f), scroll = scroll)
+                }
             }
         }
         return
