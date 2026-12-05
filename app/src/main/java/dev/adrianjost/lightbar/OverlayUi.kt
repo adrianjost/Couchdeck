@@ -51,6 +51,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
@@ -68,7 +69,9 @@ import androidx.compose.ui.unit.sp
 val Ink = Color(0xFF0E1216)
 
 private val PanelPadding = 12.dp
-private val TileGap = 8.dp
+private val TileGap = 10.dp
+/** The focus ring sits this far outside the selected tile. */
+private val RingGap = 4.dp
 /** Narrowest a switch card may get, so its name stays readable. */
 private val MinChipWidth = 120.dp
 
@@ -258,7 +261,7 @@ private fun LightTile(
     modifier: Modifier,
 ) {
     val active = selected && controlling
-    // The selected light is bright, white and slightly larger; the others step back.
+    // The selected tile is fully opaque, ringed and slightly larger; the others step back.
     val alpha by animateFloatAsState(
         when {
             selected -> 1f
@@ -268,7 +271,7 @@ private fun LightTile(
         tween(160), label = "alpha",
     )
     val scale by animateFloatAsState(
-        if (selected) 1.04f else 1f,
+        if (selected) 1.03f else 1f,
         spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
         label = "scale",
     )
@@ -294,17 +297,32 @@ private fun LightTile(
 @Composable
 private fun BrightnessRow(light: Light, selected: Boolean, card: Boolean, dimmed: Boolean) {
     val fraction by animateFloatAsState(light.fraction, spring(dampingRatio = 1f, stiffness = 700f), label = "fill")
-    val fill by animateColorAsState(if (selected) Color.White else Color.White.copy(alpha = 0.30f), tween(80), label = "fillColor")
+    // On/brightness is always the solid white fill, on every tile; whether a tile is selected is
+    // shown separately by the ring, so "on" and "focused" never look alike.
+    val fill = Color.White
     val track by animateColorAsState(
-        if (selected) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f), tween(80), label = "track",
+        if (selected) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.12f), tween(80), label = "track",
     )
+    val ring by animateColorAsState(if (selected) Color.White else Color.Transparent, tween(120), label = "ring")
     val rowAlpha by animateFloatAsState(if (dimmed) 0.45f else 1f, tween(150), label = "rowAlpha")
     // Switches and buttons only show on/off, so they get a lower tile than the light sliders.
     val compact = light.kind != Kind.LIGHT
-    val shape = RoundedCornerShape(if (compact) 14.dp else 18.dp)
+    val radius = if (compact) 14.dp else 18.dp
+    val shape = RoundedCornerShape(radius)
     Box(
         Modifier
             .graphicsLayer { alpha = rowAlpha }
+            // Drawn outside the tile's bounds, so selecting a tile does not shift the layout.
+            .drawBehind {
+                val gap = RingGap.toPx()
+                drawRoundRect(
+                    color = ring,
+                    topLeft = Offset(-gap, -gap),
+                    size = Size(size.width + gap * 2, size.height + gap * 2),
+                    cornerRadius = CornerRadius(radius.toPx() + gap),
+                    style = Stroke(width = 2.dp.toPx()),
+                )
+            }
             .fillMaxWidth()
             .height(
                 when {
@@ -318,12 +336,11 @@ private fun BrightnessRow(light: Light, selected: Boolean, card: Boolean, dimmed
             .background(track)
             .drawBehind { drawRect(fill, size = Size(size.width * fraction, size.height)) }
     ) {
-        // Text is drawn twice and clipped at the fill edge: white on the track, and on the fill
-        // dark for the selected (white) tile or white for the translucent unselected ones.
+        // Text is drawn twice and clipped at the fill edge: white on the track, dark on the fill.
         TileContent(light, Color.White, card, Modifier.drawWithContent {
             clipRect(left = size.width * fraction) { this@drawWithContent.drawContent() }
         })
-        TileContent(light, if (selected) Ink else Color.White, card, Modifier.drawWithContent {
+        TileContent(light, Ink, card, Modifier.drawWithContent {
             clipRect(right = size.width * fraction) { this@drawWithContent.drawContent() }
         })
     }
