@@ -17,6 +17,7 @@ Supported entities:
 | Light (slider) | `light` | Opens adjust mode |
 | Switch | `switch`, `input_boolean` | Turns it on or off |
 | Button | `button`, `input_button`, `script`, `scene` | Presses / runs / activates it, the tile flashes ✓ |
+| Select | `select`, `input_select` | Opens the option picker: Left/Right steps through the options, OK applies, Back cancels |
 
 | Mode | Key | Action |
 | --- | --- | --- |

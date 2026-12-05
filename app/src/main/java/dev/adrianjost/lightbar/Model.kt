@@ -42,13 +42,15 @@ enum class Param { BRIGHTNESS, WARMTH }
  *  - [LIGHT]: dimmable slider with optional warmth (`light.*`)
  *  - [TOGGLE]: on/off only (`switch.*`, `input_boolean.*`)
  *  - [ACTION]: fire and forget, no state of its own (`button.*`, `input_button.*`, `script.*`, `scene.*`)
+ *  - [SELECT]: one of a fixed list of options, e.g. a sound profile or TV input (`select.*`, `input_select.*`)
  */
-enum class Kind { LIGHT, TOGGLE, ACTION }
+enum class Kind { LIGHT, TOGGLE, ACTION, SELECT }
 
 private val KINDS = mapOf(
     "light" to Kind.LIGHT,
     "switch" to Kind.TOGGLE, "input_boolean" to Kind.TOGGLE,
     "button" to Kind.ACTION, "input_button" to Kind.ACTION, "script" to Kind.ACTION, "scene" to Kind.ACTION,
+    "select" to Kind.SELECT, "input_select" to Kind.SELECT,
 )
 
 fun domainOf(entityId: String): String = entityId.substringBefore('.')
@@ -92,6 +94,10 @@ data class Light(
     val kelvin: Int = 3000,
     val minKelvin: Int = 2000,
     val maxKelvin: Int = 6500,
+    /** Current option of a [Kind.SELECT]. */
+    val option: String = "",
+    /** All options of a [Kind.SELECT], in Home Assistant's order. */
+    val options: List<String> = emptyList(),
 ) {
     /** Fill level of the brightness slider, 0..1. */
     val fraction: Float
@@ -116,6 +122,7 @@ data class Light(
         get() = when {
             !known -> "…"
             !available -> "Unavailable"
+            kind == Kind.SELECT -> option
             kind == Kind.ACTION -> if (on) "✓" else actionLabel
             !on -> "Off"
             supportsBrightness -> "${(brightness * 100).roundToInt().coerceAtLeast(1)}%"
@@ -135,8 +142,16 @@ fun parseLight(ref: LightRef, state: JSONObject?): Light {
             name = ref.name,
             known = true,
             // Buttons report the time of their last press as state, so anything but unavailable counts.
-            available = if (kind == Kind.TOGGLE) value == "on" || value == "off" else value != "unavailable",
+            available = when (kind) {
+                Kind.TOGGLE -> value == "on" || value == "off"
+                Kind.SELECT -> value != "unavailable" && value != "unknown"
+                else -> value != "unavailable"
+            },
             on = kind == Kind.TOGGLE && value == "on",
+            option = if (kind == Kind.SELECT) value else "",
+            options = attrs.optJSONArray("options")
+                ?.let { arr -> (0 until arr.length()).map { arr.optString(it) } }
+                .orEmpty(),
         )
     }
     val modes = attrs.optJSONArray("supported_color_modes")

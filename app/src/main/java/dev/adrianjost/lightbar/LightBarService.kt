@@ -31,8 +31,9 @@ import kotlin.math.roundToInt
  * and translates D-Pad presses into Home Assistant commands.
  *
  * Keys while the overlay is open:
- *  - browse:  D-Pad moves between the tiles, Back closes. OK enters control mode on a light,
- *             toggles a switch and presses a button.
+ *  - browse:  D-Pad moves between the tiles, Back closes. OK enters control mode on a light or
+ *             select, toggles a switch and presses a button.
+ *  - control on a select: Left/Right picks an option, OK applies it, Back cancels.
  *  - control: Left/Right adjusts (hold to keep going), Up/Down switches brightness/warmth, OK or Back confirms.
  *  - holding OK toggles the selected light or switch in both modes.
  */
@@ -208,7 +209,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
                     // Short press: enter control mode, or confirm and go back to browsing.
                     // Switches and buttons have nothing to adjust, so OK acts on them right away.
                     if (ui.controlling) {
-                        leaveControl()
+                        if (selectedLight()?.kind == Kind.SELECT) applyChoice() else leaveControl()
                     } else if (ui.message == null) {
                         when (selectedLight()?.kind) {
                             Kind.LIGHT -> {
@@ -217,6 +218,12 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
                             }
                             Kind.TOGGLE -> togglePower()
                             Kind.ACTION -> press()
+                            Kind.SELECT -> selectedLight()?.let { light ->
+                                if (light.available && light.options.isNotEmpty()) {
+                                    ui.choice = light.options.indexOf(light.option).coerceAtLeast(0)
+                                    ui.controlling = true
+                                }
+                            }
                             null -> Unit
                         }
                     }
@@ -228,6 +235,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
                 when {
                     !down -> if (dir == holdDir) stopHold()
                     !first -> Unit
+                    ui.controlling && selectedLight()?.kind == Kind.SELECT -> moveChoice(dir)
                     ui.controlling -> startHold(dir)
                     ui.selectedColumns > 1 -> moveSelection(dir, 0)
                     // Single column: Left/Right is free while browsing, so it changes brightness
@@ -302,7 +310,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
      */
     private fun adjust(dir: Int, held: Boolean): Boolean {
         val light = selectedLight() ?: return false
-        if (!light.available || light.kind == Kind.ACTION) return false
+        if (!light.available || light.kind == Kind.ACTION || light.kind == Kind.SELECT) return false
         val updated = if (ui.param == Param.WARMTH && light.supportsTemp) {
             val step = (light.maxKelvin - light.minKelvin) * 0.02f
             val kelvin = (light.kelvin + dir * step).roundToInt().coerceIn(light.minKelvin, light.maxKelvin)
@@ -391,6 +399,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
     private fun togglePower() {
         val light = selectedLight() ?: return
         if (light.kind == Kind.ACTION) return press()
+        if (light.kind == Kind.SELECT) return
         if (!light.available) return
         pendingSends.remove(light.id)
         sendTimers.remove(light.id)?.let { handler.removeCallbacks(it) }
@@ -417,6 +426,25 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
             val index = ui.lights.indexOfFirst { it.id == id }
             if (index >= 0 && ui.lights[index].kind == Kind.ACTION) ui.lights[index] = ui.lights[index].copy(on = false)
         }, 740)
+    }
+
+    /** Steps through the options of the selected select, wrapping around at both ends. */
+    private fun moveChoice(dir: Int) {
+        val count = selectedLight()?.options?.size ?: return
+        if (count == 0) return
+        ui.choice = (ui.choice + dir + count) % count
+    }
+
+    /** Sends the option picked with Left/Right, then goes back to browsing. */
+    private fun applyChoice() {
+        val light = selectedLight()
+        val option = light?.options?.getOrNull(ui.choice)
+        leaveControl()
+        if (light == null || option == null || option == light.option || !light.available) return
+        ui.lights[ui.selected] = light.copy(option = option)
+        lock(light.id, 2000)
+        lastCommand[light.id] = SystemClock.uptimeMillis()
+        client?.callService("select_option", light.id, JSONObject().put("option", option))
     }
 
     /** Keeps our optimistic value on screen while Home Assistant catches up, then syncs. */

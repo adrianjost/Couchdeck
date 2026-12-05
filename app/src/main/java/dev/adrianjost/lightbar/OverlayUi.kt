@@ -89,6 +89,8 @@ class OverlayUiState {
     var selected by mutableIntStateOf(0)
     var controlling by mutableStateOf(false)
     var param by mutableStateOf(Param.BRIGHTNESS)
+    /** Option index highlighted while choosing on a select; applied with OK. */
+    var choice by mutableIntStateOf(0)
     var anchor by mutableStateOf(Anchor.RIGHT)
     var square by mutableStateOf(false)
     /** Tiles per row as chosen in settings; 0 means all in one row. */
@@ -218,7 +220,7 @@ private fun Panel(ui: OverlayUiState) {
                         val light = ui.lights[i]
                         key(light.id) {
                             LightTile(
-                                light, i == ui.selected, ui.controlling, ui.param,
+                                light, i == ui.selected, ui.controlling, ui.param, ui.choice,
                                 card = square || row.chips, Modifier.width(tileWidth(row.capacity)),
                             )
                         }
@@ -234,6 +236,8 @@ private fun Panel(ui: OverlayUiState) {
         val gap = if (narrow) "\n" else "   ·   "
         val hint = when {
             current?.kind == Kind.ACTION -> "OK  ${current.actionLabel}"
+            current?.kind == Kind.SELECT && ui.controlling -> "◀ ▶  Choose${gap}OK  Apply${gap}Back  Cancel"
+            current?.kind == Kind.SELECT -> "OK  Choose"
             current?.kind == Kind.TOGGLE && columns == 1 -> "◀ ▶  Off / On${gap}OK  Toggle"
             current?.kind == Kind.TOGGLE -> "OK  Toggle"
             // With one tile per row, Left/Right changes brightness without entering adjust mode.
@@ -257,6 +261,7 @@ private fun LightTile(
     selected: Boolean,
     controlling: Boolean,
     param: Param,
+    choice: Int,
     card: Boolean,
     modifier: Modifier,
 ) {
@@ -290,6 +295,40 @@ private fun LightTile(
         ) {
             WarmthRow(light, compact = card, dimmed = param != Param.WARMTH)
         }
+        AnimatedVisibility(
+            visible = active && light.kind == Kind.SELECT,
+            enter = expandVertically(spring(dampingRatio = 0.8f, stiffness = 600f)) + fadeIn(tween(150)),
+            exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+        ) {
+            OptionRow(light, choice)
+        }
+    }
+}
+
+/** The option being picked on a select, with arrows and its position in the list. */
+@Composable
+private fun OptionRow(light: Light, choice: Int) {
+    val shape = RoundedCornerShape(14.dp)
+    val option = light.options.getOrNull(choice).orEmpty()
+    Row(
+        modifier = Modifier
+            .padding(top = 6.dp)
+            .fillMaxWidth()
+            .height(40.dp)
+            .clip(shape)
+            .background(Color.White)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Label("◀", 12.sp, Ink.copy(alpha = 0.6f))
+        Crossfade(option, animationSpec = tween(120), modifier = Modifier.weight(1f), label = "option") {
+            Label(
+                it, 14.sp, Ink, Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                FontWeight.Medium, align = TextAlign.Center,
+            )
+        }
+        Label("${choice + 1}/${light.options.size}", 11.sp, Ink.copy(alpha = 0.55f), Modifier.padding(end = 8.dp))
+        Label("▶", 12.sp, Ink.copy(alpha = 0.6f))
     }
 }
 
@@ -433,4 +472,5 @@ private val Light.icon: Int
         Kind.LIGHT -> R.drawable.ic_bulb
         Kind.TOGGLE -> R.drawable.ic_power
         Kind.ACTION -> R.drawable.ic_button
+        Kind.SELECT -> R.drawable.ic_list
     }
