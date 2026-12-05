@@ -125,12 +125,22 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
     private var addKind by mutableStateOf<Kind?>(null)
     private var addArea by mutableStateOf<String?>(null)
 
+    /** Result of the last restore, shown on the Backup page. */
+    private var backupStatus by mutableStateOf("")
+
     /** Key whose release still has to be swallowed after it was captured. */
     private var swallowUp = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        loadFromPrefs()
+        setContent { Screen() }
+    }
+
+    /** Copies the stored settings into the screen state, on start and after a restore. */
+    private fun loadFromPrefs() {
+        selected.clear()
         selected.addAll(prefs.lights)
         anchor = prefs.anchor
         cardStyle = prefs.cardStyle
@@ -139,8 +149,8 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
         edgeGap = prefs.edgeGap
         autoClose = prefs.autoCloseSeconds
         gesture = prefs.gesture
+        triggerKeys.clear()
         triggerKeys.addAll(prefs.triggerKeys)
-        setContent { Screen() }
     }
 
     override fun onResume() {
@@ -206,7 +216,22 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
             return
         }
         for (port in 8765..8769) {
-            val candidate = PhoneSetupServer(port, prefs.url, prefs.token.isNotBlank(), selected.toList()) { url, token, names ->
+            val candidate = PhoneSetupServer(
+                port, prefs.url, prefs.token.isNotBlank(), selected.toList(),
+                backup = { includeToken -> prefs.exportJson(includeToken).toString(2) },
+                onRestore = { text ->
+                    // Runs on the web server's thread; preferences are safe to write from there.
+                    prefs.importJson(text).also { error ->
+                        if (error == null) handler.post {
+                            loadFromPrefs()
+                            LightBarService.instance?.reloadTriggerKeys()
+                            backupStatus = "Restored from a backup. ${selected.size} items."
+                            connect()
+                            handler.postDelayed({ stopPairing() }, 500)
+                        }
+                    }
+                },
+            ) { url, token, names ->
                 handler.post {
                     val reconnect = url != prefs.url || token != null
                     prefs.url = url
@@ -347,6 +372,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                         Page.LOOK -> LookPage()
                         Page.REMOTE -> RemotePage()
                         Page.CONNECTION -> ConnectionPage()
+                        Page.BACKUP -> BackupPage()
                         Page.HELP -> Help(HELP_TEXT)
                     }
                     Spacer(Modifier.height(24.dp))
@@ -361,7 +387,8 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                     Spacer(Modifier.height(16.dp))
                     Help(
                         "Scan with your phone, or open ${pairingUrl.orEmpty()} on any device in the same network. " +
-                            "There you can enter the Home Assistant address and token, and rename items."
+                            "There you can enter the Home Assistant address and token, rename items, " +
+                            "and download or restore a backup."
                     )
                 }
             }
@@ -515,6 +542,15 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
     private fun ConnectionPage() {
         Item("Set up with your phone", status) { startPairing() }
         Note("Enter the Home Assistant address and a long-lived access token on your phone instead of typing them with the remote.")
+    }
+
+    @Composable
+    private fun BackupPage() {
+        Item("Back up or restore with your phone", backupStatus.ifEmpty { "Download your settings as a file, or upload one" }) { startPairing() }
+        Note(
+            "The backup holds the connection, items with their names, layout and remote buttons. " +
+                "The access token is only included if you choose so on the phone page."
+        )
     }
 
     /**
@@ -942,7 +978,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
 /** Pages of the settings screen, in rail order. */
 private enum class Page(val label: String) {
     ITEMS("Items"), ADD("Add items"), LOOK("Look"), REMOTE("Remote"),
-    CONNECTION("Connection"), HELP("Help"),
+    CONNECTION("Connection"), BACKUP("Backup"), HELP("Help"),
 }
 
 /** Area filter bucket for entities that are in no area. */

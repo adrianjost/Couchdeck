@@ -27,6 +27,10 @@ val PER_ROW = listOf(1 to "1", 2 to "2", 3 to "3", 0 to "All")
  */
 val SWITCH_PER_ROW = listOf(0 to "Like lights", 2 to "2", 3 to "3", 4 to "4")
 
+/** Identifies backup files; files from before the rename say "lightbar". */
+private const val BACKUP_APP = "couchdeck"
+private const val BACKUP_VERSION = 1
+
 /** Distance between the panel and the screen edge, in dp. */
 val EDGE_GAPS = listOf(0 to "None", 12 to "Small", 24 to "Medium", 48 to "Large")
 
@@ -248,4 +252,57 @@ class Prefs(context: Context) {
             v.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name).put("interval", it.intervalMs)) }
             sp.edit().putString("lights", arr.toString()).apply()
         }
+
+    /**
+     * Every setting as JSON, for the backup download on the phone page. The access token is only
+     * included when asked for, since anyone holding the file could then control Home Assistant.
+     */
+    fun exportJson(includeToken: Boolean): JSONObject {
+        val items = JSONArray()
+        lights.forEach { items.put(JSONObject().put("id", it.id).put("name", it.name).put("interval", it.intervalMs)) }
+        return JSONObject()
+            .put("app", BACKUP_APP)
+            .put("version", BACKUP_VERSION)
+            .put("url", url)
+            .apply { if (includeToken) put("token", token) }
+            .put("anchor", anchor.name)
+            .put("cardStyle", cardStyle.name)
+            .put("perRow", perRow)
+            .put("switchPerRow", switchPerRow)
+            .put("edgeGap", edgeGap)
+            .put("autoClose", autoCloseSeconds)
+            .put("gesture", gesture.name)
+            .put("triggerKeys", JSONArray(triggerKeys))
+            .put("items", items)
+    }
+
+    /**
+     * Restores a backup made by [exportJson]. Settings missing from the file are left as they are,
+     * so a backup without token keeps the current one.
+     * @return null on success, otherwise why the file was rejected
+     */
+    fun importJson(text: String): String? {
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return "This is not a backup file."
+        if (json.optString("app") !in setOf(BACKUP_APP, "lightbar")) return "This is not a Couchdeck backup."
+        if (json.optInt("version", 0) > BACKUP_VERSION) return "This backup is from a newer version, please update the app first."
+        val items = json.optJSONArray("items")?.let { arr ->
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.mapNotNull { o ->
+                val id = o.optString("id")
+                if (kindOf(id) == null) null
+                else LightRef(id, o.optString("name").ifBlank { id }, o.optInt("interval", UPDATE_RATES[0].first))
+            }
+        }
+        if (json.has("url")) url = json.optString("url")
+        if (json.optString("token").isNotBlank()) token = json.optString("token")
+        Anchor.entries.firstOrNull { it.name == json.optString("anchor") }?.let { anchor = it }
+        CardStyle.entries.firstOrNull { it.name == json.optString("cardStyle") }?.let { cardStyle = it }
+        if (json.has("perRow")) perRow = json.optInt("perRow")
+        if (json.has("switchPerRow")) switchPerRow = json.optInt("switchPerRow")
+        if (json.has("edgeGap")) edgeGap = json.optInt("edgeGap")
+        if (json.has("autoClose")) autoCloseSeconds = json.optInt("autoClose")
+        Gesture.entries.firstOrNull { it.name == json.optString("gesture") }?.let { gesture = it }
+        json.optJSONArray("triggerKeys")?.let { arr -> triggerKeys = (0 until arr.length()).map { arr.optInt(it) }.filter { it != 0 } }
+        if (items != null) lights = items
+        return null
+    }
 }
