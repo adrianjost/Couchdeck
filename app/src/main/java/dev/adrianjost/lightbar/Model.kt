@@ -32,6 +32,31 @@ enum class Gesture(val label: String) { PRESS("Single press"), DOUBLE("Double pr
 enum class Param { BRIGHTNESS, WARMTH }
 
 /**
+ * What a tile can do, derived from the entity's domain:
+ *  - [LIGHT]: dimmable slider with optional warmth (`light.*`)
+ *  - [TOGGLE]: on/off only (`switch.*`, `input_boolean.*`)
+ *  - [ACTION]: fire and forget, no state of its own (`button.*`, `input_button.*`, `script.*`, `scene.*`)
+ */
+enum class Kind { LIGHT, TOGGLE, ACTION }
+
+private val KINDS = mapOf(
+    "light" to Kind.LIGHT,
+    "switch" to Kind.TOGGLE, "input_boolean" to Kind.TOGGLE,
+    "button" to Kind.ACTION, "input_button" to Kind.ACTION, "script" to Kind.ACTION, "scene" to Kind.ACTION,
+)
+
+fun domainOf(entityId: String): String = entityId.substringBefore('.')
+
+/** The tile kind for an entity, or null if LightBar cannot show it. */
+fun kindOf(entityId: String): Kind? = KINDS[domainOf(entityId)]
+
+/** Service that fires an [Kind.ACTION] entity. */
+fun actionService(entityId: String): String = when (domainOf(entityId)) {
+    "script", "scene" -> "turn_on"
+    else -> "press"
+}
+
+/**
  * When a light receives commands while its slider is being moved. The first entry is live
  * (rate-limited to one command per interval); the others wait until the value has not changed
  * for that long, so slow devices get a single command.
@@ -39,16 +64,19 @@ enum class Param { BRIGHTNESS, WARMTH }
 val UPDATE_RATES = listOf(200 to "Live", 500 to "After 0.5 s", 1000 to "After 1 s", 3000 to "After 3 s")
 
 /**
- * A light the user picked in settings.
+ * An entity the user picked in settings: a light, a switch or a button (see [Kind]).
  * @property name short display name, editable from the phone setup page
  * @property intervalMs one of [UPDATE_RATES]: live rate limit, or how long the value must rest before it is sent
  */
-data class LightRef(val id: String, val name: String, val intervalMs: Int = UPDATE_RATES[0].first)
+data class LightRef(val id: String, val name: String, val intervalMs: Int = UPDATE_RATES[0].first) {
+    val kind: Kind get() = kindOf(id) ?: Kind.LIGHT
+}
 
-/** Display state of one light in the overlay. */
+/** Display state of one tile in the overlay. Switches and buttons reuse it without brightness. */
 data class Light(
     val id: String,
     val name: String,
+    val kind: Kind = kindOf(id) ?: Kind.LIGHT,
     val known: Boolean = false,
     val available: Boolean = false,
     val on: Boolean = false,
@@ -70,10 +98,19 @@ data class Light(
     val tempFraction: Float
         get() = ((kelvin - minKelvin).toFloat() / (maxKelvin - minKelvin).coerceAtLeast(1)).coerceIn(0f, 1f)
 
+    /** What OK does on an [Kind.ACTION] tile. */
+    val actionLabel: String
+        get() = when (domainOf(id)) {
+            "script" -> "Run"
+            "scene" -> "Activate"
+            else -> "Press"
+        }
+
     val valueText: String
         get() = when {
             !known -> "…"
             !available -> "—"
+            kind == Kind.ACTION -> if (on) "✓" else actionLabel
             !on -> "Off"
             supportsBrightness -> "${(brightness * 100).roundToInt().coerceAtLeast(1)}%"
             else -> "On"
@@ -85,6 +122,17 @@ fun parseLight(ref: LightRef, state: JSONObject?): Light {
     if (state == null) return Light(ref.id, ref.name)
     val attrs = state.optJSONObject("attributes") ?: JSONObject()
     val value = state.optString("state")
+    val kind = kindOf(ref.id) ?: Kind.LIGHT
+    if (kind != Kind.LIGHT) {
+        return Light(
+            id = ref.id,
+            name = ref.name,
+            known = true,
+            // Buttons report the time of their last press as state, so anything but unavailable counts.
+            available = if (kind == Kind.TOGGLE) value == "on" || value == "off" else value != "unavailable",
+            on = kind == Kind.TOGGLE && value == "on",
+        )
+    }
     val modes = attrs.optJSONArray("supported_color_modes")
         ?.let { arr -> (0 until arr.length()).map { arr.optString(it) } }
         .orEmpty()

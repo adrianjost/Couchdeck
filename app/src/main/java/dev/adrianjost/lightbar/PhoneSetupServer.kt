@@ -10,7 +10,7 @@ import java.net.NetworkInterface
 
 /**
  * Tiny web page served from the TV so the things that are painful to type with a remote
- * (Home Assistant URL, token, short light names) can be entered on a phone.
+ * (Home Assistant URL, token, short names for the tiles) can be entered on a phone.
  */
 class PhoneSetupServer(
     port: Int,
@@ -39,7 +39,7 @@ class PhoneSetupServer(
     }
 
     private fun form(error: String): String {
-        val names = if (lights.isEmpty()) "" else "<h2>Light names</h2>" +
+        val names = if (lights.isEmpty()) "" else "<h2>Names</h2>" +
             lights.withIndex().joinToString("") { (i, light) ->
                 """<label>${escape(light.id)}</label><input name="name$i" value="${escape(light.name)}" maxlength="24">"""
             }

@@ -28,12 +28,13 @@ import kotlin.math.roundToInt
 
 /**
  * Accessibility service that listens for the trigger button, shows the overlay
- * and translates D-Pad presses into Home Assistant light commands.
+ * and translates D-Pad presses into Home Assistant commands.
  *
  * Keys while the overlay is open:
- *  - browse:  D-Pad moves between the light tiles, OK enters control mode, Back closes.
+ *  - browse:  D-Pad moves between the tiles, Back closes. OK enters control mode on a light,
+ *             toggles a switch and presses a button.
  *  - control: Left/Right adjusts (hold to keep going), Up/Down switches brightness/warmth, OK or Back confirms.
- *  - holding OK toggles the selected light in both modes.
+ *  - holding OK toggles the selected light or switch in both modes.
  */
 class LightBarService : AccessibilityService(), HaClient.Listener {
 
@@ -205,11 +206,19 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
                     handler.removeCallbacks(okHold)
                     if (okLongFired) return
                     // Short press: enter control mode, or confirm and go back to browsing.
+                    // Switches and buttons have nothing to adjust, so OK acts on them right away.
                     if (ui.controlling) {
                         leaveControl()
-                    } else if (ui.message == null && ui.lights.isNotEmpty()) {
-                        ui.param = Param.BRIGHTNESS
-                        ui.controlling = true
+                    } else if (ui.message == null) {
+                        when (selectedLight()?.kind) {
+                            Kind.LIGHT -> {
+                                ui.param = Param.BRIGHTNESS
+                                ui.controlling = true
+                            }
+                            Kind.TOGGLE -> togglePower()
+                            Kind.ACTION -> press()
+                            null -> Unit
+                        }
                     }
                 }
             }
@@ -298,7 +307,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
      */
     private fun adjust(dir: Int, held: Boolean): Boolean {
         val light = selectedLight() ?: return false
-        if (!light.available) return false
+        if (!light.available || light.kind == Kind.ACTION) return false
         val updated = if (ui.param == Param.WARMTH && light.supportsTemp) {
             val step = (light.maxKelvin - light.minKelvin) * 0.02f
             val kelvin = (light.kelvin + dir * step).roundToInt().coerceIn(light.minKelvin, light.maxKelvin)
@@ -386,6 +395,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
 
     private fun togglePower() {
         val light = selectedLight() ?: return
+        if (light.kind == Kind.ACTION) return press()
         if (!light.available) return
         pendingSends.remove(light.id)
         sendTimers.remove(light.id)?.let { handler.removeCallbacks(it) }
@@ -396,6 +406,22 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
         lastSend.remove(light.id)
         lastCommand[light.id] = SystemClock.uptimeMillis()
         client?.callService(if (on) "turn_on" else "turn_off", light.id)
+    }
+
+    /** Fires the selected button, script or scene and shows a short confirmation on its tile. */
+    private fun press() {
+        val light = selectedLight() ?: return
+        if (!light.available || light.kind != Kind.ACTION) return
+        val id = light.id
+        ui.lights[ui.selected] = light.copy(on = true)
+        lock(id, 700)
+        lastCommand[id] = SystemClock.uptimeMillis()
+        client?.callService(actionService(id), id)
+        // A button's state may not change at all, so clear the confirmation ourselves.
+        handler.postDelayed({
+            val index = ui.lights.indexOfFirst { it.id == id }
+            if (index >= 0 && ui.lights[index].kind == Kind.ACTION) ui.lights[index] = ui.lights[index].copy(on = false)
+        }, 740)
     }
 
     /** Keeps our optimistic value on screen while Home Assistant catches up, then syncs. */
@@ -409,8 +435,9 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
         if (now < (lockedUntil[id] ?: 0) || id in pendingSends) return
         // A state reported right after our last command is usually a mid-transition value. Showing it
         // would make the slider jump back, so keep our own value until something newer arrives.
+        // Switches have no transition, their first report is the real state.
         val sent = lastSend[id] ?: 0
-        if (sent != 0L && (stateTime[id] ?: 0) < sent + 600) return
+        if (kindOf(id) == Kind.LIGHT && sent != 0L && (stateTime[id] ?: 0) < sent + 600) return
         val index = refs.indexOfFirst { it.id == id }
         if (index < 0 || index >= ui.lights.size) return
         val state = states[id] ?: return
@@ -515,7 +542,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
         ui.edgeGap = prefs.edgeGap
         ui.message = when {
             prefs.url.isBlank() || prefs.token.isBlank() -> "Open the LightBar app to connect Home Assistant"
-            refs.isEmpty() -> "Open the LightBar app to choose your lights"
+            refs.isEmpty() -> "Open the LightBar app to choose your lights and switches"
             else -> null
         }
         val now = SystemClock.uptimeMillis()

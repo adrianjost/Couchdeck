@@ -1,24 +1,33 @@
 # LightBar
 
-A small Android TV / Google TV overlay for dimming a handful of Home Assistant lights with the D-Pad of your remote, without leaving what you are watching.
+A small Android TV / Google TV overlay for dimming a handful of Home Assistant lights, flipping switches (e.g. soundbar night mode) and pressing buttons with the D-Pad of your remote, without leaving what you are watching.
 
 ![LightBar overlay on a Google TV Streamer](docs/overlay.png)
 
-LightBar is a heavily reduced fork of [QuickBars for Home Assistant](https://github.com/Trooped/QuickBars) by Trooped. It keeps the idea (an accessibility-service overlay talking to Home Assistant over WebSocket) and drops everything else: other entity types, multiple bars, camera PiP, notifications, backups, in-app purchases. It uses its own application ID (`dev.adrianjost.lightbar`), so it installs next to QuickBars.
+LightBar is a heavily reduced fork of [QuickBars for Home Assistant](https://github.com/Trooped/QuickBars) by Trooped. It keeps the idea (an accessibility-service overlay talking to Home Assistant over WebSocket) and drops everything else: most other entity types, multiple bars, camera PiP, notifications, backups, in-app purchases. It uses its own application ID (`dev.adrianjost.lightbar`), so it installs next to QuickBars.
 
 ## Controls
 
 Press your trigger button to open the overlay.
 
+Supported entities:
+
+| Tile | Domains | OK does |
+| --- | --- | --- |
+| Light (slider) | `light` | Opens adjust mode |
+| Switch | `switch`, `input_boolean` | Turns it on or off |
+| Button | `button`, `input_button`, `script`, `scene` | Presses / runs / activates it, the tile flashes ✓ |
+
 | Mode | Key | Action |
 | --- | --- | --- |
-| Browse | D-Pad | Move between the light tiles |
-| Browse | OK | Adjust the selected light |
+| Browse | D-Pad | Move between the tiles |
+| Browse | OK | Adjust the selected light, toggle a switch, press a button |
+| Browse | Left/Right on a switch (with 1 card per row) | Off / On |
 | Browse | Left/Right (with 1 card per row) | Change brightness right away, same steps as in adjust mode. You stay in browse mode, so one Back closes the overlay |
 | Adjust | Left/Right | Tap: 1 % steps. Hold: keeps going, slow at the low end and fast higher up, stops at 1 % |
 | Adjust | Up/Down | Switch between brightness and warmth (if the light supports color temperature) |
 | Adjust | OK or Back | Done, back to choosing a light |
-| Both | Hold OK | Turn the light on or off (tapping Left at 1 % also turns it off) |
+| Both | Hold OK | Turn the light or switch on or off (tapping Left at 1 % also turns a light off) |
 | Browse | Back or trigger button | Close |
 
 The overlay closes by itself after 10 seconds without input (configurable under Appearance: 5 s, 10 s, 30 s or never).
@@ -26,12 +35,12 @@ The overlay closes by itself after 10 seconds without input (configurable under 
 ## Setup
 
 1. Install the APK (`adb install app/build/outputs/apk/release/app-release.apk`) and open **LightBar**.
-2. **Set up with your phone**: scan the QR code, enter your Home Assistant address and a long-lived access token (Home Assistant → your profile → Security). The same page lets you give the chosen lights short names later.
+2. **Set up with your phone**: scan the QR code, enter your Home Assistant address and a long-lived access token (Home Assistant → your profile → Security). The same page lets you give the chosen tiles short names later.
 3. **Accessibility service**: enable LightBar. If your TV hides that settings page, use
    `adb shell settings put secure enabled_accessibility_services dev.adrianjost.lightbar/dev.adrianjost.lightbar.LightBarService`
    followed by `adb shell settings put secure accessibility_enabled 1`.
 4. **Trigger buttons** and **gesture**: add one or more remote buttons that open the overlay (useful with several remotes). With *Single press* the button is taken over completely; with *Double press* and *Long press* the app underneath still sees the key.
-5. Under **Appearance** pick the **position** (any corner or edge centre), the **card style** (wide rows or compact square cards), the **cards per row** (1, 2, 3 or all; for example Wide with 1 is a stacked list, Square with 2 a two-column grid, Square with All a single strip) and the gap from the screen edge. Then add your **lights**. Each shown light has its own buttons: **Move** (OK to pick it up, Up/Down to carry it, OK to drop), **Updates** (Live sends while you slide; After 0.5 s / 1 s / 3 s waits until the value has rested that long, or until you confirm with OK or close the overlay; two commands to a light are never closer together than that time, the last one is delayed if needed) and **Remove**.
+5. Under **Appearance** pick the **position** (any corner or edge centre), the **card style** (wide rows or compact square cards), the **cards per row** (1, 2, 3 or all; for example Wide with 1 is a stacked list, Square with 2 a two-column grid, Square with All a single strip) and the gap from the screen edge. Then add your **lights**, and under *Available switches and buttons* any switches, input booleans, buttons, scripts or scenes. Each shown tile has its own buttons: **Move** (OK to pick it up, Up/Down to carry it, OK to drop), **Updates** (lights only; Live sends while you slide; After 0.5 s / 1 s / 3 s waits until the value has rested that long, or until you confirm with OK or close the overlay; two commands to a light are never closer together than that time, the last one is delayed if needed) and **Remove**.
 
 ## Triggering from other apps
 
@@ -57,10 +66,10 @@ Everything lives in `app/src/main/java/dev/adrianjost/lightbar`:
 
 - `LightBarService.kt`: accessibility service: trigger button, D-Pad handling, overlay window, commands
 - `OverlayUi.kt`: the overlay (Jetpack Compose)
-- `HaClient.kt`: Home Assistant WebSocket client
+- `HaClient.kt`: Home Assistant WebSocket client (calls services in the entity's own domain)
 - `SettingsActivity.kt`: the single settings screen
 - `PhoneSetupServer.kt`: local web page + QR code for entering URL and token on a phone
-- `Model.kt`: light model and stored settings
+- `Model.kt`: tile model (`Kind`: light, toggle, action) and stored settings
 
 ## License
 

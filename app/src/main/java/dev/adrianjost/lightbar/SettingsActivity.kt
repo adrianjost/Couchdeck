@@ -63,7 +63,7 @@ import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 import java.io.IOException
 
-/** The only screen of the app: connection, light selection, layout and trigger button. */
+/** The only screen of the app: connection, light/switch selection, layout and trigger button. */
 class SettingsActivity : ComponentActivity(), HaClient.Listener {
 
     private lateinit var prefs: Prefs
@@ -330,17 +330,16 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                 }
 
                 Section("Shown in the overlay")
-                if (selected.isEmpty()) Note("No lights yet. Add some from the list below.")
+                if (selected.isEmpty()) Note("Nothing yet. Add lights, switches or buttons from the lists below.")
                 selected.forEach { ref -> key(ref.id) { ShownLight(ref) } }
 
-                Section("Available lights")
                 val others = allLights.filter { light -> selected.none { it.id == light.id } }
+                Section("Available lights")
                 if (allLights.isEmpty()) Note("Your lights appear here once Home Assistant is connected.")
-                others.forEach { ref ->
-                    key(ref.id) {
-                        Item(ref.name, ref.id, trailingIcon = R.drawable.ic_add, trailing = "Add") { saveLights(selected + ref) }
-                    }
-                }
+                others.filter { it.kind == Kind.LIGHT }.forEach { AvailableItem(it) }
+                Section("Available switches and buttons")
+                if (allLights.isEmpty()) Note("Switches, input booleans, buttons, scripts and scenes appear here once Home Assistant is connected.")
+                others.filter { it.kind != Kind.LIGHT }.forEach { AvailableItem(it) }
             }
 
             Spacer(Modifier.width(36.dp))
@@ -358,7 +357,9 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                             "D-Pad: choose a light\n" +
                             "Left / Right with 1 card per row: brightness\n" +
                             "OK: adjust the light\n" +
-                            "Hold OK: on / off\n\n" +
+                            "Hold OK: on / off\n" +
+                            "OK on a switch: on / off\n" +
+                            "OK on a button, script or scene: run it\n\n" +
                             "While adjusting\n\n" +
                             "Left / Right: tap for 1 %, hold to sweep\n" +
                             "Up / Down: brightness or warmth\n" +
@@ -377,7 +378,14 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
         }
     }
 
-    /** One selected light with its own buttons: sort, update rate, remove. */
+    @Composable
+    private fun AvailableItem(ref: LightRef) {
+        key(ref.id) {
+            Item(ref.name, ref.id, trailingIcon = R.drawable.ic_add, trailing = "Add") { saveLights(selected + ref) }
+        }
+    }
+
+    /** One selected entity with its own buttons: sort, update rate (lights only), remove. */
     @Composable
     private fun ShownLight(ref: LightRef) {
         val isGrabbed = grabbed == ref.id
@@ -422,9 +430,12 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                 Icon(R.drawable.ic_move)
                 Label(if (isGrabbed) "▲ ▼ to move, OK to drop" else "Move", 13.sp, Color.White, Modifier.padding(start = 6.dp))
             }
-            Pressable(onClick = { cycleRate(ref) }, radius = 12.dp) {
-                val rate = UPDATE_RATES.firstOrNull { it.first == ref.intervalMs } ?: UPDATE_RATES[0]
-                Label("Updates: ${rate.second}", 13.sp, Color.White)
+            // Switches and buttons send a single command per press, so there is nothing to throttle.
+            if (ref.kind == Kind.LIGHT) {
+                Pressable(onClick = { cycleRate(ref) }, radius = 12.dp) {
+                    val rate = UPDATE_RATES.firstOrNull { it.first == ref.intervalMs } ?: UPDATE_RATES[0]
+                    Label("Updates: ${rate.second}", 13.sp, Color.White)
+                }
             }
             Pressable(onClick = { saveLights(selected.filter { it.id != ref.id }) }, radius = 12.dp) {
                 Icon(R.drawable.ic_delete)

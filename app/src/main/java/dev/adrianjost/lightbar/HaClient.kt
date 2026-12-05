@@ -11,7 +11,8 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * Minimal Home Assistant WebSocket client: authenticates, loads all light states,
+ * Minimal Home Assistant WebSocket client: authenticates, loads the states of every entity
+ * LightBar can show (lights, switches, buttons; see [kindOf]),
  * follows state changes and calls services. All listener callbacks run on the main thread.
  */
 class HaClient(
@@ -23,7 +24,7 @@ class HaClient(
 
     interface Listener {
         fun onStatus(status: Status)
-        /** Full snapshot of every `light.*` entity, sent once after connecting. */
+        /** Full snapshot of every supported entity, sent once after connecting. */
         fun onStates(states: List<JSONObject>)
         fun onStateChanged(state: JSONObject)
     }
@@ -53,13 +54,14 @@ class HaClient(
         status = Status.DISCONNECTED
     }
 
+    /** Calls [service] in the entity's own domain, e.g. `switch.turn_on` or `button.press`. */
     fun callService(service: String, entityId: String, data: JSONObject? = null) {
         if (status != Status.CONNECTED) return
         send(
             JSONObject()
                 .put("id", nextId++)
                 .put("type", "call_service")
-                .put("domain", "light")
+                .put("domain", domainOf(entityId))
                 .put("service", service)
                 .put("service_data", data ?: JSONObject())
                 .put("target", JSONObject().put("entity_id", entityId))
@@ -117,12 +119,12 @@ class HaClient(
                 listener.onStates(
                     (0 until result.length())
                         .mapNotNull { result.optJSONObject(it) }
-                        .filter { it.optString("entity_id").startsWith("light.") }
+                        .filter { kindOf(it.optString("entity_id")) != null }
                 )
             }
             "event" -> {
                 val state = msg.optJSONObject("event")?.optJSONObject("data")?.optJSONObject("new_state") ?: return
-                if (state.optString("entity_id").startsWith("light.")) listener.onStateChanged(state)
+                if (kindOf(state.optString("entity_id")) != null) listener.onStateChanged(state)
             }
         }
     }

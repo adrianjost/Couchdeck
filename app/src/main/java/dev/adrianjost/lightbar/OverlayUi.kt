@@ -181,11 +181,15 @@ private fun Panel(ui: OverlayUiState) {
             }
         }
 
-        val canWarm = ui.lights.getOrNull(ui.selected)?.supportsTemp == true
+        val current = ui.lights.getOrNull(ui.selected)
+        val canWarm = current?.supportsTemp == true
         // A single column of square cards is too narrow for one line, so the hint is stacked there.
         val narrow = square && columns == 1
         val gap = if (narrow) "\n" else "   ·   "
         val hint = when {
+            current?.kind == Kind.ACTION -> "OK  ${current.actionLabel}"
+            current?.kind == Kind.TOGGLE && columns == 1 -> "◀ ▶  Off / On${gap}OK  Toggle"
+            current?.kind == Kind.TOGGLE -> "OK  Toggle"
             // With one tile per row, Left/Right changes brightness without entering adjust mode.
             !ui.controlling && columns == 1 -> "◀ ▶  Brightness${gap}OK  More${gap}Hold OK  On/Off"
             !ui.controlling -> "OK  Adjust${gap}Hold OK  On/Off"
@@ -280,7 +284,7 @@ private fun TileContent(light: Light, color: Color, card: Boolean, modifier: Mod
         Column(modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Image(
-                    painter = painterResource(R.drawable.ic_bulb),
+                    painter = painterResource(light.icon),
                     contentDescription = null,
                     modifier = Modifier.size(24.dp),
                     colorFilter = ColorFilter.tint(color),
@@ -298,7 +302,7 @@ private fun TileContent(light: Light, color: Color, card: Boolean, modifier: Mod
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Image(
-            painter = painterResource(R.drawable.ic_bulb),
+            painter = painterResource(light.icon),
             contentDescription = null,
             modifier = Modifier.size(22.dp),
             colorFilter = ColorFilter.tint(color),
@@ -348,3 +352,10 @@ private fun WarmthRow(light: Light, compact: Boolean, dimmed: Boolean) {
         }
     }
 }
+
+private val Light.icon: Int
+    get() = when (kind) {
+        Kind.LIGHT -> R.drawable.ic_bulb
+        Kind.TOGGLE -> R.drawable.ic_power
+        Kind.ACTION -> R.drawable.ic_button
+    }
