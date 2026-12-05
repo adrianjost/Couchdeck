@@ -19,6 +19,8 @@ class HaClient(
     private val baseUrl: String,
     private val token: String,
     private val listener: Listener,
+    /** Also load which area each entity is in; only the settings screen needs that. */
+    private val withAreas: Boolean = false,
 ) {
     enum class Status { CONNECTING, CONNECTED, AUTH_FAILED, DISCONNECTED }
 
@@ -27,12 +29,17 @@ class HaClient(
         /** Full snapshot of every supported entity, sent once after connecting. */
         fun onStates(states: List<JSONObject>)
         fun onStateChanged(state: JSONObject)
+        /** Area name per entity id, sent once after connecting if requested. Missing when the token may not read the registries. */
+        fun onAreas(areaOf: Map<String, String>) {}
     }
 
     private val main = Handler(Looper.getMainLooper())
     private var socket: WebSocket? = null
     private var nextId = 1
     private var statesRequestId = -1
+    /** Request ids of the three registry lists, and their results as they arrive. */
+    private var registryIds = emptyMap<Int, String>()
+    private val registry = HashMap<String, Any>()
     private var closed = true
 
     var status = Status.DISCONNECTED
@@ -112,9 +119,16 @@ class HaClient(
                     JSONObject().put("id", nextId++).put("type", "subscribe_events")
                         .put("event_type", "state_changed")
                 )
+                if (withAreas) {
+                    registry.clear()
+                    registryIds = listOf("config/area_registry/list", "config/device_registry/list", "config/entity_registry/list_for_display")
+                        .associateBy { type -> nextId++.also { send(JSONObject().put("id", it).put("type", type)) } }
+                }
                 setStatus(Status.CONNECTED)
             }
-            "result" -> if (msg.optInt("id") == statesRequestId) {
+            "result" -> if (msg.optInt("id") in registryIds) {
+                handleRegistry(registryIds.getValue(msg.optInt("id")), msg)
+            } else if (msg.optInt("id") == statesRequestId) {
                 val result = msg.optJSONArray("result") ?: return
                 listener.onStates(
                     (0 until result.length())
@@ -127,6 +141,31 @@ class HaClient(
                 if (kindOf(state.optString("entity_id")) != null) listener.onStateChanged(state)
             }
         }
+    }
+
+    /** Collects the three registry lists and, once all are there, resolves each entity's area. */
+    private fun handleRegistry(type: String, msg: JSONObject) {
+        registry[type] = msg.opt("result") ?: JSONObject.NULL
+        if (registry.size < registryIds.size) return
+        val areas = (registry["config/area_registry/list"] as? org.json.JSONArray)?.let { arr ->
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.associate { it.optString("area_id") to it.optString("name") }
+        }.orEmpty()
+        val deviceArea = (registry["config/device_registry/list"] as? org.json.JSONArray)?.let { arr ->
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                .filter { !it.isNull("area_id") }
+                .associate { it.optString("id") to it.optString("area_id") }
+        }.orEmpty()
+        // The display list uses short keys: ei = entity id, ai = area id, di = device id.
+        val entities = (registry["config/entity_registry/list_for_display"] as? JSONObject)?.optJSONArray("entities")
+        val result = HashMap<String, String>()
+        if (entities != null) for (i in 0 until entities.length()) {
+            val e = entities.optJSONObject(i) ?: continue
+            val id = e.optString("ei")
+            if (kindOf(id) == null) continue
+            val areaId = e.optString("ai").ifEmpty { deviceArea[e.optString("di")].orEmpty() }
+            areas[areaId]?.let { result[id] = it }
+        }
+        if (result.isNotEmpty()) listener.onAreas(result)
     }
 
     private fun send(obj: JSONObject) {

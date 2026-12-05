@@ -19,6 +19,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,7 +54,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -64,6 +69,7 @@ import androidx.compose.ui.input.key.key as pressedKey
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -109,6 +115,16 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
     /** Item whose Rename button gets the focus back once editing ends. */
     private var refocus by mutableStateOf<String?>(null)
 
+    /** Settings page shown next to the navigation rail. */
+    private var page by mutableStateOf(Page.ITEMS)
+
+    /** Area name per entity id, if Home Assistant shared its registries. */
+    private val areaOf = mutableStateMapOf<String, String>()
+
+    /** Filters of the Add items page; null means all. */
+    private var addKind by mutableStateOf<Kind?>(null)
+    private var addArea by mutableStateOf<String?>(null)
+
     /** Key whose release still has to be swallowed after it was captured. */
     private var swallowUp = -1
 
@@ -152,7 +168,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
             status = "Not connected yet"
             return
         }
-        client = HaClient(prefs.url, prefs.token, this).also { it.connect() }
+        client = HaClient(prefs.url, prefs.token, this, withAreas = true).also { it.connect() }
     }
 
     override fun onStatus(status: HaClient.Status) {
@@ -174,6 +190,11 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
     }
 
     override fun onStateChanged(state: JSONObject) {}
+
+    override fun onAreas(areaOf: Map<String, String>) {
+        this.areaOf.clear()
+        this.areaOf.putAll(areaOf)
+    }
 
     // -------------------------------------------------------- phone pairing
 
@@ -304,114 +325,218 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
         LaunchedEffect(Unit) { first.requestFocus() }
 
         Row(
-            Modifier.fillMaxSize().background(Color(0xFF0B0E11)).padding(horizontal = 48.dp, vertical = 28.dp)
+            Modifier.fillMaxSize().background(Color(0xFF0B0E11)).padding(horizontal = 40.dp, vertical = 28.dp)
         ) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
-                Label("LightBar", 26.sp, Color.White, weight = FontWeight.SemiBold)
-
-                Section("Home Assistant")
-                Item("Set up with your phone", status, modifier = Modifier.focusRequester(first)) { startPairing() }
-
-                Section("Overlay")
-                Item(
-                    "Accessibility service",
-                    if (serviceEnabled) "Enabled" else "Off. LightBar needs it to see your remote button. Press OK to open settings.",
-                ) { openAccessibilitySettings() }
-                TriggerButtons()
-                // The gesture only applies to LightBar's own trigger buttons.
-                if (triggerKeys.isNotEmpty()) {
-                    Choice("Trigger gesture", Gesture.entries.map { it.label }, gesture.ordinal) {
-                        gesture = Gesture.entries[it]
-                        prefs.gesture = gesture
-                    }
+            // Coming back from the content, focus returns to the current page instead of
+            // whichever entry happens to be level with it.
+            Column(Modifier.width(184.dp).focusRestorer().focusGroup()) {
+                Label("LightBar", 24.sp, Color.White, Modifier.padding(start = 14.dp, bottom = 18.dp), FontWeight.SemiBold)
+                Page.entries.forEachIndexed { i, entry ->
+                    RailEntry(entry, if (i == 0) Modifier.focusRequester(first) else Modifier)
                 }
-                Item("Preview", if (serviceEnabled) "Show or hide the overlay now" else "Enable the accessibility service first") {
-                    LightBarService.instance?.toggle()
-                }
-
-                Section("Appearance")
-                PositionPicker()
-                Choice("Card style", CardStyle.entries.map { it.label }, cardStyle.ordinal) {
-                    cardStyle = CardStyle.entries[it]
-                    prefs.cardStyle = cardStyle
-                }
-                Choice("Cards per row", PER_ROW.map { it.second }, PER_ROW.indexOfFirst { it.first == perRow }) {
-                    perRow = PER_ROW[it].first
-                    prefs.perRow = perRow
-                }
-                Choice(
-                    "Switches per row", SWITCH_PER_ROW.map { it.second },
-                    SWITCH_PER_ROW.indexOfFirst { it.first == switchPerRow },
-                ) {
-                    switchPerRow = SWITCH_PER_ROW[it].first
-                    prefs.switchPerRow = switchPerRow
-                }
-                Choice("Gap from screen edge", EDGE_GAPS.map { it.second }, EDGE_GAPS.indexOfFirst { it.first == edgeGap }) {
-                    edgeGap = EDGE_GAPS[it].first
-                    prefs.edgeGap = edgeGap
-                }
-
-                Choice("Close when idle", AUTO_CLOSE.map { it.second }, AUTO_CLOSE.indexOfFirst { it.first == autoClose }) {
-                    autoClose = AUTO_CLOSE[it].first
-                    prefs.autoCloseSeconds = autoClose
-                }
-
-                Section("Shown in the overlay")
-                if (selected.isEmpty()) Note("Nothing yet. Add lights, switches or buttons from the lists below.")
-                selected.forEach { ref -> key(ref.id) { ShownLight(ref) } }
-
-                val others = allLights.filter { light -> selected.none { it.id == light.id } }
-                Section("Available lights")
-                if (allLights.isEmpty()) Note("Your lights appear here once Home Assistant is connected.")
-                others.filter { it.kind == Kind.LIGHT }.forEach { AvailableItem(it) }
-                Section("Available switches and buttons")
-                if (allLights.isEmpty()) Note("Switches, input booleans, buttons, scripts and scenes appear here once Home Assistant is connected.")
-                others.filter { it.kind != Kind.LIGHT }.forEach { AvailableItem(it) }
             }
 
-            Spacer(Modifier.width(36.dp))
+            Spacer(Modifier.width(28.dp))
 
-            Column(Modifier.width(280.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                val qr = pairingQr
-                if (qr != null) {
-                    Image(qr, contentDescription = "Setup QR code", modifier = Modifier.size(220.dp).clip(RoundedCornerShape(16.dp)))
+            key(page) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
+                    Label(page.label, 20.sp, Color.White, Modifier.padding(start = 4.dp, top = 6.dp, bottom = 8.dp), FontWeight.SemiBold)
+                    when (page) {
+                        Page.ITEMS -> ItemsPage()
+                        Page.ADD -> AddPage()
+                        Page.LOOK -> LookPage()
+                        Page.REMOTE -> RemotePage()
+                        Page.CONNECTION -> ConnectionPage()
+                        Page.HELP -> Help(HELP_TEXT)
+                    }
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+
+            val qr = pairingQr
+            if (qr != null) {
+                Spacer(Modifier.width(24.dp))
+                Column(Modifier.width(220.dp).padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Image(qr, contentDescription = "Setup QR code", modifier = Modifier.size(200.dp).clip(RoundedCornerShape(16.dp)))
                     Spacer(Modifier.height(16.dp))
-                    Help("Scan with your phone, or open ${pairingUrl.orEmpty()} on any device in the same network. There you enter your Home Assistant address and access token, and give your lights short names.")
-                } else {
-                    Spacer(Modifier.height(48.dp))
                     Help(
-                        "In the overlay\n\n" +
-                            "D-Pad: choose a light\n" +
-                            "Left / Right with 1 card per row: brightness\n" +
-                            "OK: adjust the light\n" +
-                            "Hold OK: on / off\n" +
-                            "OK on a switch: on / off\n" +
-                            "OK on a button, script or scene: run it\n\n" +
-                            "While adjusting\n\n" +
-                            "Left / Right: tap for 1 %, hold to sweep\n" +
-                            "Up / Down: brightness or warmth\n" +
-                            "OK or Back: done\n\n" +
-                            "Other apps\n\n" +
-                            "Button Mapper and similar apps can open the overlay with the broadcast " +
-                            "dev.adrianjost.lightbar.TOGGLE or the shortcut Toggle LightBar.\n\n" +
-                            "Names\n\n" +
-                            "The pencil next to an added item renames it for the overlay only. " +
-                            "Clear the name to get the Home Assistant name back.\n\n" +
-                            "Updates\n\n" +
-                            "Live suits normal lights. For devices that cannot take frequent changes, " +
-                            "pick After …: the value is sent once it has rested that long, or earlier " +
-                            "when you confirm with OK or close the overlay, but never sooner than that " +
-                            "time after the previous command."
+                        "Scan with your phone, or open ${pairingUrl.orEmpty()} on any device in the same network. " +
+                            "There you can enter the Home Assistant address and token, and rename items."
                     )
                 }
             }
         }
     }
 
+    /** One entry of the navigation rail. Focusing it shows its page; OK moves into the page. */
     @Composable
-    private fun AvailableItem(ref: LightRef) {
-        key(ref.id) {
-            Item(ref.name, ref.id, trailingIcon = R.drawable.ic_add, trailing = "Add") { saveLights(selected + ref) }
+    private fun RailEntry(entry: Page, modifier: Modifier) {
+        var focused by remember { mutableStateOf(false) }
+        val current = page == entry
+        val focusManager = LocalFocusManager.current
+        val shape = RoundedCornerShape(12.dp)
+        val background by animateColorAsState(
+            when {
+                focused -> Color.White.copy(alpha = 0.18f)
+                current -> Color.White.copy(alpha = 0.08f)
+                else -> Color.Transparent
+            },
+            tween(80), label = "rail",
+        )
+        Row(
+            modifier
+                .padding(vertical = 2.dp)
+                .fillMaxWidth()
+                .clip(shape)
+                .background(background)
+                .border(2.dp, if (focused) Color.White else Color.Transparent, shape)
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (it.isFocused) page = entry
+                }
+                .clickable(remember { MutableInteractionSource() }, indication = null) {
+                    page = entry
+                    focusManager.moveFocus(FocusDirection.Right)
+                }
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Label(
+                entry.label, 15.sp, Color.White.copy(alpha = if (current || focused) 1f else 0.6f), Modifier.weight(1f),
+                if (current) FontWeight.Medium else FontWeight.Normal,
+            )
+            if (entry == Page.ITEMS && selected.isNotEmpty()) {
+                Label("${selected.size}", 13.sp, Color.White.copy(alpha = 0.5f))
+            }
+        }
+    }
+
+    @Composable
+    private fun ItemsPage() {
+        if (selected.isEmpty()) Note("Nothing yet. Pick lights, switches, buttons or selects under Add items.")
+        selected.forEach { ref -> key(ref.id) { ShownLight(ref) } }
+        if (selected.isNotEmpty()) Note("This is the order in the overlay. To sort, press OK on the move icon, then ▲ ▼.")
+    }
+
+    /**
+     * Everything Home Assistant offers, narrowed down by type and area, so a long list of lights
+     * does not bury the switches. Items stay in the list after adding; OK again removes them.
+     */
+    @Composable
+    private fun AddPage() {
+        if (allLights.isEmpty()) {
+            Note("The list appears once Home Assistant is connected (see Connection).")
+            return
+        }
+        val byKind = allLights.filter { addKind == null || it.kind == addKind }
+        FilterRow(
+            "Type",
+            listOf("All (${allLights.size})") + Kind.entries.map { kind -> "${kind.plural} (${allLights.count { it.kind == kind }})" },
+            if (addKind == null) 0 else addKind!!.ordinal + 1,
+        ) { addKind = if (it == 0) null else Kind.entries[it - 1] }
+        if (areaOf.isNotEmpty()) {
+            val areas = byKind.map { areaOf[it.id] ?: NO_AREA }.distinct().sortedWith(compareBy({ it == NO_AREA }, { it.lowercase() }))
+            // A type change can leave the chosen area without matches; fall back to all areas then.
+            if (addArea != null && addArea !in areas) addArea = null
+            FilterRow(
+                "Area",
+                listOf("All") + areas.map { area -> "$area (${byKind.count { (areaOf[it.id] ?: NO_AREA) == area }})" },
+                addArea?.let { areas.indexOf(it) + 1 } ?: 0,
+            ) { addArea = if (it == 0) null else areas[it - 1] }
+        }
+        val shown = byKind.filter { addArea == null || (areaOf[it.id] ?: NO_AREA) == addArea }
+        if (shown.isEmpty()) Note("Nothing matches these filters.")
+        Spacer(Modifier.height(6.dp))
+        shown.forEach { ref ->
+            key(ref.id) {
+                val added = selected.any { it.id == ref.id }
+                val area = areaOf[ref.id]
+                Item(
+                    ref.name, if (area != null) "${ref.id}  ·  $area" else ref.id,
+                    trailingIcon = if (added) R.drawable.ic_check else R.drawable.ic_add,
+                    trailing = if (added) "Added" else "Add",
+                ) {
+                    saveLights(if (added) selected.filter { it.id != ref.id } else selected + ref)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun LookPage() {
+        PositionPicker()
+        Choice("Card style", CardStyle.entries.map { it.label }, cardStyle.ordinal) {
+            cardStyle = CardStyle.entries[it]
+            prefs.cardStyle = cardStyle
+        }
+        Choice("Lights per row", PER_ROW.map { it.second }, PER_ROW.indexOfFirst { it.first == perRow }) {
+            perRow = PER_ROW[it].first
+            prefs.perRow = perRow
+        }
+        Choice(
+            "Small tiles per row", SWITCH_PER_ROW.map { it.second },
+            SWITCH_PER_ROW.indexOfFirst { it.first == switchPerRow },
+        ) {
+            switchPerRow = SWITCH_PER_ROW[it].first
+            prefs.switchPerRow = switchPerRow
+        }
+        Note("Small tiles are switches, buttons and selects. With a number they get their own block below the lights.")
+        Choice("Gap from screen edge", EDGE_GAPS.map { it.second }, EDGE_GAPS.indexOfFirst { it.first == edgeGap }) {
+            edgeGap = EDGE_GAPS[it].first
+            prefs.edgeGap = edgeGap
+        }
+        Item("Preview", if (serviceEnabled) "Show or hide the overlay now" else "Enable the accessibility service first (Remote)") {
+            LightBarService.instance?.toggle()
+        }
+    }
+
+    @Composable
+    private fun RemotePage() {
+        Item(
+            "Accessibility service",
+            if (serviceEnabled) "Enabled" else "Off. LightBar needs it to see your remote button. Press OK to open settings.",
+        ) { openAccessibilitySettings() }
+        TriggerButtons()
+        // The gesture only applies to the app's own trigger buttons.
+        if (triggerKeys.isNotEmpty()) {
+            Choice("Trigger gesture", Gesture.entries.map { it.label }, gesture.ordinal) {
+                gesture = Gesture.entries[it]
+                prefs.gesture = gesture
+            }
+        }
+        Choice("Close when idle", AUTO_CLOSE.map { it.second }, AUTO_CLOSE.indexOfFirst { it.first == autoClose }) {
+            autoClose = AUTO_CLOSE[it].first
+            prefs.autoCloseSeconds = autoClose
+        }
+        Note("Button Mapper and similar apps can also open the overlay: broadcast ${LightBarService.ACTION_TOGGLE} or the shortcut ${getString(R.string.toggle_label)}.")
+    }
+
+    @Composable
+    private fun ConnectionPage() {
+        Item("Set up with your phone", status) { startPairing() }
+        Note("Enter the Home Assistant address and a long-lived access token on your phone instead of typing them with the remote.")
+    }
+
+    /**
+     * A filter with options side by side, like [Choice], but scrolling sideways when there are
+     * more options than fit (e.g. many areas).
+     */
+    @Composable
+    private fun FilterRow(title: String, options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
+        val shape = RoundedCornerShape(16.dp)
+        Row(
+            modifier = Modifier
+                .padding(vertical = 4.dp)
+                .fillMaxWidth()
+                .clip(shape)
+                .background(Color.White.copy(alpha = 0.06f))
+                .padding(start = 20.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Label(title, 15.sp, Color.White, Modifier.width(64.dp), FontWeight.Medium)
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                options.forEachIndexed { index, option -> Segment(option, index == selectedIndex) { onSelect(index) } }
+            }
         }
     }
 
@@ -485,7 +610,12 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                 onClick = { renaming = ref.id },
                 modifier = Modifier.focusRequester(renameFocus),
             )
-            IconAction(R.drawable.ic_delete, "Remove", onClick = { saveLights(selected.filter { it.id != ref.id }) })
+            IconAction(R.drawable.ic_delete, "Remove", onClick = {
+                // Keep the focus in the list: move it to the neighbour of the removed item.
+                val index = selected.indexOfFirst { it.id == ref.id }
+                refocus = (selected.getOrNull(index + 1) ?: selected.getOrNull(index - 1))?.id
+                saveLights(selected.filter { it.id != ref.id })
+            })
         }
     }
 
@@ -689,33 +819,36 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Label(title, 16.sp, Color.White, Modifier.weight(1f), FontWeight.Medium)
-            options.forEachIndexed { index, option ->
-                val picked = index == selectedIndex
-                var focused by remember { mutableStateOf(false) }
-                val background by animateColorAsState(
-                    when {
-                        picked -> Color.White
-                        focused -> Color.White.copy(alpha = 0.18f)
-                        else -> Color.Transparent
-                    },
-                    tween(100), label = "segment",
-                )
-                val outline by animateColorAsState(if (focused) Color.White else Color.Transparent, tween(60), label = "outline")
-                val segment = RoundedCornerShape(12.dp)
-                Row(
-                    Modifier
-                        // The outline sits outside the fill so it stays visible on the white, picked option.
-                        .border(2.dp, outline, RoundedCornerShape(15.dp))
-                        .padding(3.dp)
-                        .clip(segment)
-                        .background(background)
-                        .onFocusChanged { focused = it.isFocused }
-                        .clickable(remember { MutableInteractionSource() }, indication = null) { onSelect(index) }
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                ) {
-                    Label(option, 13.sp, if (picked) Ink else Color.White, weight = FontWeight.Medium)
-                }
-            }
+            options.forEachIndexed { index, option -> Segment(option, index == selectedIndex) { onSelect(index) } }
+        }
+    }
+
+    /** One option of a [Choice] or [FilterRow]; the picked one is filled white. */
+    @Composable
+    private fun Segment(text: String, picked: Boolean, onClick: () -> Unit) {
+        var focused by remember { mutableStateOf(false) }
+        val background by animateColorAsState(
+            when {
+                picked -> Color.White
+                focused -> Color.White.copy(alpha = 0.18f)
+                else -> Color.Transparent
+            },
+            tween(100), label = "segment",
+        )
+        val outline by animateColorAsState(if (focused) Color.White else Color.Transparent, tween(60), label = "outline")
+        val segment = RoundedCornerShape(12.dp)
+        Row(
+            Modifier
+                // The outline sits outside the fill so it stays visible on the white, picked option.
+                .border(2.dp, outline, RoundedCornerShape(15.dp))
+                .padding(3.dp)
+                .clip(segment)
+                .background(background)
+                .onFocusChanged { focused = it.isFocused }
+                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 7.dp)
+        ) {
+            Label(text, 13.sp, if (picked) Ink else Color.White, weight = FontWeight.Medium)
         }
     }
 
@@ -805,3 +938,42 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
         )
     }
 }
+
+/** Pages of the settings screen, in rail order. */
+private enum class Page(val label: String) {
+    ITEMS("Items"), ADD("Add items"), LOOK("Look"), REMOTE("Remote"),
+    CONNECTION("Connection"), HELP("Help"),
+}
+
+/** Area filter bucket for entities that are in no area. */
+private const val NO_AREA = "No area"
+
+private val Kind.plural: String
+    get() = when (this) {
+        Kind.LIGHT -> "Lights"
+        Kind.TOGGLE -> "Switches"
+        Kind.ACTION -> "Buttons"
+        Kind.SELECT -> "Selects"
+    }
+
+private const val HELP_TEXT =
+    "In the overlay\n\n" +
+        "D-Pad: choose a tile\n" +
+        "Left / Right with 1 light per row: brightness\n" +
+        "OK on a light: adjust it\n" +
+        "OK on a switch: on / off\n" +
+        "OK on a button, script or scene: run it\n" +
+        "OK on a select: choose with Left / Right, OK applies, Back cancels\n" +
+        "Hold OK: on / off\n\n" +
+        "While adjusting a light\n\n" +
+        "Left / Right: tap for 1 %, hold to sweep\n" +
+        "Up / Down: brightness or warmth\n" +
+        "OK or Back: done\n\n" +
+        "Names\n\n" +
+        "The pencil next to an item renames it for the overlay only. " +
+        "Clear the name to get the Home Assistant name back.\n\n" +
+        "Updates\n\n" +
+        "Live suits normal lights. For devices that cannot take frequent changes, " +
+        "pick After …: the value is sent once it has rested that long, or earlier " +
+        "when you confirm with OK or close the overlay, but never sooner than that " +
+        "time after the previous command."
