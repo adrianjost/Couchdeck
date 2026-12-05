@@ -69,6 +69,16 @@ val Ink = Color(0xFF0E1216)
 
 private val PanelPadding = 12.dp
 private val TileGap = 8.dp
+/** Narrowest a switch card may get, so its name stays readable. */
+private val MinChipWidth = 120.dp
+
+/**
+ * One visual row of tiles.
+ * @property indices positions in [OverlayUiState.lights], left to right
+ * @property capacity how many tiles the row can hold; a last row may be shorter
+ * @property chips true for the compact switch/button block below the lights
+ */
+data class TileRow(val indices: List<Int>, val capacity: Int, val chips: Boolean)
 
 /** Everything the overlay draws. Mutated by [LightBarService], observed by Compose. */
 class OverlayUiState {
@@ -80,14 +90,34 @@ class OverlayUiState {
     var square by mutableStateOf(false)
     /** Tiles per row as chosen in settings; 0 means all in one row. */
     var perRow by mutableIntStateOf(1)
+    /** Switch/button cards per row in their own block; 0 mixes them into the light grid. */
+    var switchPerRow by mutableIntStateOf(0)
     var edgeGap by mutableIntStateOf(24)
     /** Shown instead of the lights, e.g. when setup is incomplete. */
     var message by mutableStateOf<String?>(null)
     val shown = MutableTransitionState(false)
 
-    /** Number of tiles actually next to each other, given how many lights there are. */
-    val columns: Int
-        get() = (if (perRow == 0) lights.size else minOf(perRow, lights.size)).coerceAtLeast(1)
+    /**
+     * The tiles as they appear on screen. With a separate switch block the lights come first,
+     * in their own grid, and the switches and buttons follow in rows of [switchPerRow].
+     */
+    val rows: List<TileRow>
+        get() {
+            val all = lights.indices.toList()
+            fun columns(count: Int) = (if (perRow == 0) count else minOf(perRow, count)).coerceAtLeast(1)
+            if (switchPerRow == 0) {
+                val c = columns(all.size)
+                return all.chunked(c).map { TileRow(it, c, chips = false) }
+            }
+            val (sliders, others) = all.partition { lights[it].kind == Kind.LIGHT }
+            val c = columns(sliders.size)
+            return sliders.chunked(c).map { TileRow(it, c, chips = false) } +
+                others.chunked(switchPerRow).map { TileRow(it, switchPerRow, chips = true) }
+        }
+
+    /** How many tiles fit in the row of the selected tile. */
+    val selectedColumns: Int
+        get() = rows.firstOrNull { selected in it.indices }?.capacity ?: 1
 }
 
 @Composable
@@ -138,7 +168,8 @@ fun LightBarOverlay(ui: OverlayUiState) {
 private fun Panel(ui: OverlayUiState) {
     val shape = RoundedCornerShape(28.dp)
     val square = ui.square
-    val columns = ui.columns
+    val rows = ui.rows
+    val columns = ui.selectedColumns
     Column(
         modifier = Modifier
             .clip(shape)
@@ -153,10 +184,18 @@ private fun Panel(ui: OverlayUiState) {
             return@Column
         }
 
-        // Tiles keep their natural size unless a full row would not fit on screen.
-        val available = LocalConfiguration.current.screenWidthDp.dp -
-            (ui.edgeGap.dp + PanelPadding) * 2 - TileGap * (columns - 1)
-        val tileWidth: Dp = (available / columns).coerceAtMost(if (square) 132.dp else 276.dp)
+        // Light tiles keep their natural size, and the switch cards share the same width below
+        // them. If the switch row needs more room, the light tiles widen to match; nothing gets
+        // wider than the screen.
+        val screen = LocalConfiguration.current.screenWidthDp.dp - (ui.edgeGap.dp + PanelPadding) * 2
+        fun span(count: Int, width: Dp) = width * count + TileGap * (count - 1)
+        val lightColumns = rows.firstOrNull { !it.chips }?.capacity
+        val chipColumns = rows.firstOrNull { it.chips }?.capacity
+        val block = maxOf(
+            lightColumns?.let { span(it, if (square) 132.dp else 276.dp) } ?: 0.dp,
+            chipColumns?.let { span(it, MinChipWidth) } ?: 0.dp,
+        ).coerceAtMost(screen)
+        fun tileWidth(capacity: Int): Dp = (block - TileGap * (capacity - 1)) / capacity
         Column(
             verticalArrangement = Arrangement.spacedBy(TileGap),
             // A shorter last row lines up with the side of the screen the panel is anchored to.
@@ -166,15 +205,19 @@ private fun Panel(ui: OverlayUiState) {
                 else -> Alignment.End
             },
         ) {
-            ui.lights.withIndex().chunked(columns).forEach { row ->
+            rows.forEach { row ->
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(TileGap),
                     // A tile that expands in adjust mode grows away from the screen edge.
                     verticalAlignment = if (ui.anchor.row == 0) Alignment.Top else Alignment.Bottom,
                 ) {
-                    row.forEach { (i, light) ->
+                    row.indices.forEach { i ->
+                        val light = ui.lights[i]
                         key(light.id) {
-                            LightTile(light, i == ui.selected, ui.controlling, ui.param, card = square, Modifier.width(tileWidth))
+                            LightTile(
+                                light, i == ui.selected, ui.controlling, ui.param,
+                                card = square || row.chips, Modifier.width(tileWidth(row.capacity)),
+                            )
                         }
                     }
                 }

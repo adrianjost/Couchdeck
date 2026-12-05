@@ -77,6 +77,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
     private var anchor by mutableStateOf(Anchor.RIGHT)
     private var cardStyle by mutableStateOf(CardStyle.WIDE)
     private var perRow by mutableIntStateOf(1)
+    private var switchPerRow by mutableIntStateOf(0)
     private var edgeGap by mutableIntStateOf(24)
     private var autoClose by mutableIntStateOf(10)
     private var gesture by mutableStateOf(Gesture.HOLD)
@@ -100,6 +101,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
         anchor = prefs.anchor
         cardStyle = prefs.cardStyle
         perRow = prefs.perRow
+        switchPerRow = prefs.switchPerRow
         edgeGap = prefs.edgeGap
         autoClose = prefs.autoCloseSeconds
         gesture = prefs.gesture
@@ -318,6 +320,13 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                 Choice("Cards per row", PER_ROW.map { it.second }, PER_ROW.indexOfFirst { it.first == perRow }) {
                     perRow = PER_ROW[it].first
                     prefs.perRow = perRow
+                }
+                Choice(
+                    "Switches per row", SWITCH_PER_ROW.map { it.second },
+                    SWITCH_PER_ROW.indexOfFirst { it.first == switchPerRow },
+                ) {
+                    switchPerRow = SWITCH_PER_ROW[it].first
+                    prefs.switchPerRow = switchPerRow
                 }
                 Choice("Gap from screen edge", EDGE_GAPS.map { it.second }, EDGE_GAPS.indexOfFirst { it.first == edgeGap }) {
                     edgeGap = EDGE_GAPS[it].first

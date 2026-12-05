@@ -229,7 +229,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
                     !down -> if (dir == holdDir) stopHold()
                     !first -> Unit
                     ui.controlling -> startHold(dir)
-                    ui.columns > 1 -> moveSelection(dir, 0)
+                    ui.selectedColumns > 1 -> moveSelection(dir, 0)
                     // Single column: Left/Right is free while browsing, so it changes brightness
                     // right there. This stays in browse mode, so one Back still closes the overlay;
                     // OK opens the adjust mode for warmth.
@@ -253,24 +253,19 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
     private fun moveSelection(dx: Int, dy: Int) {
         // A held Left/Right must not carry on adjusting the newly selected light.
         stopHold()
-        val count = ui.lights.size
-        if (count == 0) return
-        val columns = ui.columns
-        val current = ui.selected.coerceIn(0, count - 1)
-        var target = current
-        if (dx != 0) {
-            val next = current + dx
-            if (next in 0 until count && next / columns == current / columns) target = next
+        val rows = ui.rows
+        if (rows.isEmpty()) return
+        val row = rows.indexOfFirst { ui.selected in it.indices }
+        if (row < 0) {
+            ui.selected = rows[0].indices[0]
+            return
         }
-        if (dy != 0) {
-            val next = current + dy * columns
-            target = when {
-                next in 0 until count -> next
-                // The last row may be shorter: going down from above its end lands on its last tile.
-                dy > 0 && (count - 1) / columns > current / columns -> count - 1
-                else -> current
-            }
-        }
+        val pos = rows[row].indices.indexOf(ui.selected)
+        var target = ui.selected
+        if (dx != 0) rows[row].indices.getOrNull(pos + dx)?.let { target = it }
+        // Rows can differ in length (a shorter last row, or the switch block below the lights):
+        // keep the column where possible, otherwise land on the row's last tile.
+        if (dy != 0) rows.getOrNull(row + dy)?.let { next -> target = next.indices[minOf(pos, next.indices.size - 1)] }
         ui.selected = target
     }
 
@@ -539,6 +534,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
         ui.anchor = prefs.anchor
         ui.square = prefs.cardStyle == CardStyle.SQUARE
         ui.perRow = prefs.perRow
+        ui.switchPerRow = prefs.switchPerRow
         ui.edgeGap = prefs.edgeGap
         ui.message = when {
             prefs.url.isBlank() || prefs.token.isBlank() -> "Open the LightBar app to connect Home Assistant"

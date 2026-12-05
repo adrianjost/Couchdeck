@@ -21,6 +21,12 @@ enum class CardStyle(val label: String) { WIDE("Wide"), SQUARE("Square") }
 /** How many tiles sit next to each other before a new row starts; 0 puts all of them in one row. */
 val PER_ROW = listOf(1 to "1", 2 to "2", 3 to "3", 0 to "All")
 
+/**
+ * Layout of switch and button tiles. 0 mixes them into the light grid; any other value puts them
+ * in their own block below the lights, as compact cards with that many per row.
+ */
+val SWITCH_PER_ROW = listOf(0 to "Like lights", 2 to "2", 3 to "3", 4 to "4")
+
 /** Distance between the panel and the screen edge, in dp. */
 val EDGE_GAPS = listOf(0 to "None", 12 to "Small", 24 to "Medium", 48 to "Large")
 
@@ -189,6 +195,11 @@ class Prefs(context: Context) {
     var perRow: Int
         get() = sp.getInt("perRow", if (legacyStacked) 1 else 0)
         set(v) = sp.edit().putInt("perRow", v).apply()
+
+    /** One of [SWITCH_PER_ROW]. */
+    var switchPerRow: Int
+        get() = sp.getInt("switchPerRow", 0)
+        set(v) = sp.edit().putInt("switchPerRow", v).apply()
 
     var edgeGap: Int
         get() = sp.getInt("edgeGap", 24)
