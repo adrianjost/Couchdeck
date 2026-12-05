@@ -71,7 +71,7 @@ class HaClient(
                 .put("domain", domainOf(entityId))
                 .put("service", service)
                 .put("service_data", data ?: JSONObject())
-                .put("target", JSONObject().put("entity_id", entityId))
+                .put("target", JSONObject().put("entity_id", entityOf(entityId)))
         )
     }
 
@@ -133,12 +133,12 @@ class HaClient(
                 listener.onStates(
                     (0 until result.length())
                         .mapNotNull { result.optJSONObject(it) }
-                        .filter { kindOf(it.optString("entity_id")) != null }
+                        .filter { isSupportedEntity(it.optString("entity_id")) }
                 )
             }
             "event" -> {
                 val state = msg.optJSONObject("event")?.optJSONObject("data")?.optJSONObject("new_state") ?: return
-                if (kindOf(state.optString("entity_id")) != null) listener.onStateChanged(state)
+                if (isSupportedEntity(state.optString("entity_id"))) listener.onStateChanged(state)
             }
         }
     }
@@ -161,7 +161,7 @@ class HaClient(
         if (entities != null) for (i in 0 until entities.length()) {
             val e = entities.optJSONObject(i) ?: continue
             val id = e.optString("ei")
-            if (kindOf(id) == null) continue
+            if (!isSupportedEntity(id)) continue
             val areaId = e.optString("ai").ifEmpty { deviceArea[e.optString("di")].orEmpty() }
             areas[areaId]?.let { result[id] = it }
         }

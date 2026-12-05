@@ -14,6 +14,7 @@ Couchdeck started as LightBar, a heavily reduced fork of [QuickBars for Home Ass
 | Switch | `switch`, `input_boolean` | Turns it on or off |
 | Button | `button`, `input_button`, `script`, `scene` | Presses / runs / activates it, the tile flashes ✓ |
 | Select | `select`, `input_select` | Opens the option picker |
+| Sound mode | `media_player` (with a sound mode list) | Opens the option picker; the media player must be on when you add it |
 
 On every tile the solid white fill means *on* (for lights: the brightness). The tile you are on has a white ring around it.
 

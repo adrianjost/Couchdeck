@@ -461,7 +461,12 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
         ui.lights[ui.selected] = light.copy(option = option)
         lock(light.id, 2000)
         lastCommand[light.id] = SystemClock.uptimeMillis()
-        client?.callService("select_option", light.id, JSONObject().put("option", option))
+        val facet = facetOf(light.id)
+        if (facet != null) {
+            client?.callService(facet.service, light.id, JSONObject().put(facet.dataKey, option))
+        } else {
+            client?.callService("select_option", light.id, JSONObject().put("option", option))
+        }
     }
 
     /** Keeps our optimistic value on screen while Home Assistant catches up, then syncs. */
@@ -477,10 +482,10 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
         // would make the slider jump back, so keep our own value until something newer arrives.
         // Switches have no transition, their first report is the real state.
         val sent = lastSend[id] ?: 0
-        if (kindOf(id) == Kind.LIGHT && sent != 0L && (stateTime[id] ?: 0) < sent + 600) return
+        if (kindOf(id) == Kind.LIGHT && sent != 0L && (stateTime[entityOf(id)] ?: 0) < sent + 600) return
         val index = refs.indexOfFirst { it.id == id }
         if (index < 0 || index >= ui.lights.size) return
-        val state = states[id] ?: return
+        val state = states[entityOf(id)] ?: return
         ui.lights[index] = parseLight(refs[index], state)
     }
 
@@ -503,7 +508,8 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
         val id = state.optString("entity_id")
         states[id] = state
         stateTime[id] = SystemClock.uptimeMillis()
-        applyState(id)
+        // A media player stands behind its facet tiles (sound mode).
+        refs.filter { entityOf(it.id) == id }.forEach { applyState(it.id) }
     }
 
     // -------------------------------------------------------------- overlay
@@ -623,7 +629,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
             // survive reopening the overlay, otherwise the older Home Assistant state would go out.
             val recent = ref.id in pendingSends || now < (lockedUntil[ref.id] ?: 0)
             ui.lights.firstOrNull { recent && it.id == ref.id }?.copy(name = ref.name, size = ref.tileSize)
-                ?: parseLight(ref, states[ref.id])
+                ?: parseLight(ref, states[entityOf(ref.id)])
         }
         ui.lights.clear()
         ui.lights.addAll(lights)

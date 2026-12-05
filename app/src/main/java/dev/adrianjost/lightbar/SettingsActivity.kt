@@ -214,9 +214,18 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
     }
 
     override fun onStates(states: List<JSONObject>) {
-        val found = states.map {
+        val found = states.flatMap {
             val id = it.optString("entity_id")
-            LightRef(id, it.optJSONObject("attributes")?.optString("friendly_name").orEmpty().ifBlank { id })
+            val attrs = it.optJSONObject("attributes")
+            val name = attrs?.optString("friendly_name").orEmpty().ifBlank { id }
+            if (domainOf(id) == "media_player") {
+                // Media players appear as one select per setting they offer (only reported while on).
+                Facet.entries
+                    .filter { facet -> (attrs?.optJSONArray(facet.listAttr)?.length() ?: 0) > 0 }
+                    .map { facet -> LightRef("$id#${facet.key}", "$name ${facet.label}") }
+            } else {
+                listOf(LightRef(id, name))
+            }
         }.sortedBy { it.name.lowercase() }
         allLights.clear()
         allLights.addAll(found)
@@ -520,22 +529,22 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
             if (addKind == null) 0 else addKind!!.ordinal + 1,
         ) { addKind = if (it == 0) null else Kind.entries[it - 1] }
         if (areaOf.isNotEmpty()) {
-            val areas = byKind.map { areaOf[it.id] ?: NO_AREA }.distinct().sortedWith(compareBy({ it == NO_AREA }, { it.lowercase() }))
+            val areas = byKind.map { areaOf[entityOf(it.id)] ?: NO_AREA }.distinct().sortedWith(compareBy({ it == NO_AREA }, { it.lowercase() }))
             // A type change can leave the chosen area without matches; fall back to all areas then.
             if (addArea != null && addArea !in areas) addArea = null
             FilterRow(
                 "Area",
-                listOf("All") + areas.map { area -> "$area (${byKind.count { (areaOf[it.id] ?: NO_AREA) == area }})" },
+                listOf("All") + areas.map { area -> "$area (${byKind.count { (areaOf[entityOf(it.id)] ?: NO_AREA) == area }})" },
                 addArea?.let { areas.indexOf(it) + 1 } ?: 0,
             ) { addArea = if (it == 0) null else areas[it - 1] }
         }
-        val shown = byKind.filter { addArea == null || (areaOf[it.id] ?: NO_AREA) == addArea }
+        val shown = byKind.filter { addArea == null || (areaOf[entityOf(it.id)] ?: NO_AREA) == addArea }
         if (shown.isEmpty()) Note("Nothing matches these filters.")
         Spacer(Modifier.height(6.dp))
         shown.forEach { ref ->
             key(ref.id) {
                 val added = selected.any { it.id == ref.id }
-                val area = areaOf[ref.id]
+                val area = areaOf[entityOf(ref.id)]
                 Item(
                     ref.name, if (area != null) "${ref.id}  ·  $area" else ref.id,
                     trailingIcon = if (added) R.drawable.ic_check else R.drawable.ic_add,

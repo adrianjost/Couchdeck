@@ -78,8 +78,37 @@ private val KINDS = mapOf(
 
 fun domainOf(entityId: String): String = entityId.substringBefore('.')
 
-/** The tile kind for an entity, or null if LightBar cannot show it. */
-fun kindOf(entityId: String): Kind? = KINDS[domainOf(entityId)]
+/**
+ * A media player setting shown as its own select tile (so far only the sound mode). A media player has no entity per
+ * setting, so the item id is the player's entity id plus `#` and [key], e.g.
+ * `media_player.soundbar#sound_mode`.
+ */
+enum class Facet(
+    val key: String,
+    val label: String,
+    /** Attribute with the choices. */
+    val listAttr: String,
+    /** Attribute with the current choice. */
+    val valueAttr: String,
+    /** media_player service that sets it, and the name of its value in the service data. */
+    val service: String,
+    val dataKey: String,
+) {
+    // The source is left out: input_select helpers already cover it (e.g. Soundbar input).
+    SOUND_MODE("sound_mode", "Sound mode", "sound_mode_list", "sound_mode", "select_sound_mode", "sound_mode"),
+}
+
+/** The Home Assistant entity behind an item id (strips a [Facet] suffix). */
+fun entityOf(id: String): String = id.substringBefore('#')
+
+fun facetOf(id: String): Facet? = id.substringAfter('#', "").let { key -> Facet.entries.firstOrNull { it.key == key } }
+
+/** The tile kind for an item, or null if Couchdeck cannot show it. */
+fun kindOf(id: String): Kind? =
+    if (domainOf(id) == "media_player") Kind.SELECT.takeIf { facetOf(id) != null } else KINDS[domainOf(id)]
+
+/** Whether states of this entity are needed: tile entities and media players (for their facets). */
+fun isSupportedEntity(entityId: String): Boolean = domainOf(entityId) in KINDS || domainOf(entityId) == "media_player"
 
 /** Service that fires an [Kind.ACTION] entity. */
 fun actionService(entityId: String): String = when (domainOf(entityId)) {
@@ -169,6 +198,22 @@ fun parseLight(ref: LightRef, state: JSONObject?): Light {
     val value = state.optString("state")
     val kind = kindOf(ref.id) ?: Kind.LIGHT
     if (kind != Kind.LIGHT) {
+        val facet = facetOf(ref.id)
+        if (facet != null) {
+            // A media player that is off reports no lists; the tile then says Unavailable.
+            val options = attrs.optJSONArray(facet.listAttr)
+                ?.let { arr -> (0 until arr.length()).map { arr.optString(it) } }
+                .orEmpty()
+            return Light(
+                id = ref.id,
+                name = ref.name,
+                size = ref.tileSize,
+                known = true,
+                available = value != "unavailable" && options.isNotEmpty(),
+                option = attrs.optString(facet.valueAttr),
+                options = options,
+            )
+        }
         return Light(
             id = ref.id,
             name = ref.name,
