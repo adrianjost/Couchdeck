@@ -64,7 +64,7 @@ class PhoneSetupServer(
             }
         val tokenHint = if (hasToken) "Leave empty to keep the current token" else "Profile → Security → Long-lived access tokens"
         return """
-            <h1>LightBar setup</h1>
+            <h1>Couchdeck setup</h1>
             <p class="err">$error</p>
             <form method="post">
               <label>Home Assistant address</label>
@@ -90,7 +90,7 @@ class PhoneSetupServer(
     private fun page(body: String) = newFixedLengthResponse(
         """
         <!doctype html><html><head><meta charset="utf-8">
-        <meta name="viewport" content="width=device-width,initial-scale=1"><title>LightBar</title>
+        <meta name="viewport" content="width=device-width,initial-scale=1"><title>Couchdeck</title>
         <style>
           body{font-family:system-ui,sans-serif;background:#0b0e11;color:#fff;max-width:420px;margin:0 auto;padding:24px}
           h2{font-size:18px;margin:32px 0 0}

@@ -565,8 +565,8 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
         ui.switchPerRow = prefs.switchPerRow
         ui.edgeGap = prefs.edgeGap
         ui.message = when {
-            prefs.url.isBlank() || prefs.token.isBlank() -> "Open the LightBar app to connect Home Assistant"
-            refs.isEmpty() -> "Open the LightBar app to choose your lights and switches"
+            prefs.url.isBlank() || prefs.token.isBlank() -> "Open the Couchdeck app to connect Home Assistant"
+            refs.isEmpty() -> "Open the Couchdeck app to choose what to show"
             else -> null
         }
         val now = SystemClock.uptimeMillis()

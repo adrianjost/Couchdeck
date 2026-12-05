@@ -1,7 +1,14 @@
+<!-- Couchdeck: an overlay panel with a light slider and two small tiles, one switched on. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <group android:translateX="30" android:translateY="30" android:scaleX="2" android:scaleY="2">
-        <path android:fillColor="#FFFFFF" android:pathData="M9,21c0,0.55 0.45,1 1,1h4c0.55,0 1,-0.45 1,-1v-1H9v1zm3,-19C8.14,2 5,5.14 5,9c0,2.38 1.19,4.47 3,5.74V17c0,0.55 0.45,1 1,1h6c0.55,0 1,-0.45 1,-1v-2.26c1.81,-1.27 3,-3.36 3,-5.74 0,-3.86 -3.14,-7 -7,-7z" />
-    </group>
+    <!-- panel -->
+    <path android:fillColor="#1AFFFFFF" android:pathData="M34,28h40a8,8 0,0 1,8 8v36a8,8 0,0 1,-8 8h-40a8,8 0,0 1,-8 -8v-36a8,8 0,0 1,8 -8z" />
+    <!-- slider track and fill -->
+    <path android:fillColor="#40FFFFFF" android:pathData="M37,34h34a5,5 0,0 1,5 5v6a5,5 0,0 1,-5 5h-34a5,5 0,0 1,-5 -5v-6a5,5 0,0 1,5 -5z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M37,34h22v16h-22a5,5 0,0 1,-5 -5v-6a5,5 0,0 1,5 -5z" />
+    <!-- tile: on -->
+    <path android:fillColor="#FFFFFF" android:pathData="M37,56h12a5,5 0,0 1,5 5v8a5,5 0,0 1,-5 5h-12a5,5 0,0 1,-5 -5v-8a5,5 0,0 1,5 -5z" />
+    <!-- tile: off -->
+    <path android:fillColor="#40FFFFFF" android:pathData="M63,56h8a5,5 0,0 1,5 5v8a5,5 0,0 1,-5 5h-8a5,5 0,0 1,-5 -5v-8a5,5 0,0 1,5 -5z" />
 </vector>

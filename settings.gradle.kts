@@ -19,6 +19,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "LightBar"
+rootProject.name = "Couchdeck"
 include(":app")
  

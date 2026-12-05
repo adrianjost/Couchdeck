@@ -9,7 +9,7 @@ import android.os.Bundle
  * (e.g. Button Mapper): shows or hides the overlay and finishes immediately.
  *
  * It also answers [Intent.ACTION_CREATE_SHORTCUT], so it shows up in such apps' "Shortcuts"
- * list as "Toggle LightBar" and hands back a shortcut that launches this activity.
+ * list as "Toggle Couchdeck" and hands back a shortcut that launches this activity.
  *
  * Prefer the broadcast [LightBarService.ACTION_TOGGLE] where available, since starting an
  * activity briefly interrupts the app in the foreground.

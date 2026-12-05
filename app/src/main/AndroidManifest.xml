@@ -33,7 +33,7 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay">
-            <!-- Makes "Toggle LightBar" appear in the Shortcuts list of button-mapping apps. -->
+            <!-- Makes "Toggle Couchdeck" appear in the Shortcuts list of button-mapping apps. -->
             <intent-filter>
                 <action android:name="android.intent.action.CREATE_SHORTCUT" />
                 <category android:name="android.intent.category.DEFAULT" />

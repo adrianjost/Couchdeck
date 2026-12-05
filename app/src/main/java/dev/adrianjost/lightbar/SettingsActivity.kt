@@ -355,7 +355,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
             // Coming back from the content, focus returns to the current page instead of
             // whichever entry happens to be level with it.
             Column(Modifier.width(184.dp).focusRestorer().focusGroup()) {
-                Label("LightBar", 24.sp, Color.White, Modifier.padding(start = 14.dp, bottom = 18.dp), FontWeight.SemiBold)
+                Label("Couchdeck", 24.sp, Color.White, Modifier.padding(start = 14.dp, bottom = 18.dp), FontWeight.SemiBold)
                 Page.entries.forEachIndexed { i, entry ->
                     RailEntry(entry, if (i == 0) Modifier.focusRequester(first) else Modifier)
                 }
@@ -521,7 +521,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
     private fun RemotePage() {
         Item(
             "Accessibility service",
-            if (serviceEnabled) "Enabled" else "Off. LightBar needs it to see your remote button. Press OK to open settings.",
+            if (serviceEnabled) "Enabled" else "Off. Couchdeck needs it to see your remote button. Press OK to open settings.",
         ) { openAccessibilitySettings() }
         TriggerButtons()
         // The gesture only applies to the app's own trigger buttons.
