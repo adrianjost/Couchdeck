@@ -109,7 +109,7 @@ data class Light(
     val valueText: String
         get() = when {
             !known -> "…"
-            !available -> "—"
+            !available -> "Unavailable"
             kind == Kind.ACTION -> if (on) "✓" else actionLabel
             !on -> "Off"
             supportsBrightness -> "${(brightness * 100).roundToInt().coerceAtLeast(1)}%"
