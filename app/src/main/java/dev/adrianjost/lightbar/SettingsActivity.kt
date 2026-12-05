@@ -96,6 +96,8 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
     private var cardStyle by mutableStateOf(CardStyle.WIDE)
     private var perRow by mutableIntStateOf(1)
     private var switchPerRow by mutableIntStateOf(0)
+    private var grid by mutableStateOf(false)
+    private var gridColumns by mutableIntStateOf(4)
     private var edgeGap by mutableIntStateOf(24)
     private var autoClose by mutableIntStateOf(10)
     private var gesture by mutableStateOf(Gesture.HOLD)
@@ -146,6 +148,8 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
         cardStyle = prefs.cardStyle
         perRow = prefs.perRow
         switchPerRow = prefs.switchPerRow
+        grid = prefs.grid
+        gridColumns = prefs.gridColumns
         edgeGap = prefs.edgeGap
         autoClose = prefs.autoCloseSeconds
         gesture = prefs.gesture
@@ -162,6 +166,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
 
     override fun onPause() {
         super.onPause()
+        LightBarService.instance?.endPreview()
         stopCapture()
         stopPairing()
         grabbed = null
@@ -328,6 +333,17 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
         selected.clear()
         selected.addAll(lights)
         prefs.lights = lights
+        preview()
+    }
+
+    /** Shows a change in the overlay right away if it is open (Preview). */
+    private fun preview() {
+        LightBarService.instance?.refreshIfShown()
+    }
+
+    private fun cycleSize(ref: LightRef) {
+        val next = TileSize.entries[(ref.tileSize.ordinal + 1) % TileSize.entries.size]
+        saveLights(selected.map { if (it.id == ref.id) it.copy(size = next) else it })
     }
 
     private fun moveLight(id: String, by: Int) {
@@ -492,28 +508,55 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
     @Composable
     private fun LookPage() {
         PositionPicker()
-        Choice("Card style", CardStyle.entries.map { it.label }, cardStyle.ordinal) {
-            cardStyle = CardStyle.entries[it]
-            prefs.cardStyle = cardStyle
+        Choice("Layout", listOf("Rows", "Grid"), if (grid) 1 else 0) {
+            grid = it == 1
+            prefs.grid = grid
+            preview()
         }
-        Choice("Lights per row", PER_ROW.map { it.second }, PER_ROW.indexOfFirst { it.first == perRow }) {
-            perRow = PER_ROW[it].first
-            prefs.perRow = perRow
+        if (grid) {
+            Choice("Grid columns", GRID_COLUMNS.map { it.second }, GRID_COLUMNS.indexOfFirst { it.first == gridColumns }) {
+                gridColumns = GRID_COLUMNS[it].first
+                prefs.gridColumns = gridColumns
+                preview()
+            }
+            Note(
+                "Each item gets a size on the Items page: S (one cell), M (two cells), L (two by two) " +
+                    "or Wide (the whole row). Tiles fill the grid in your order; a small tile moves up " +
+                    "into a gap a bigger one left. Turn on Preview below to watch changes live, also while " +
+                    "you change sizes on the Items page."
+            )
+        } else {
+            Choice("Card style", CardStyle.entries.map { it.label }, cardStyle.ordinal) {
+                cardStyle = CardStyle.entries[it]
+                prefs.cardStyle = cardStyle
+                preview()
+            }
+            Choice("Lights per row", PER_ROW.map { it.second }, PER_ROW.indexOfFirst { it.first == perRow }) {
+                perRow = PER_ROW[it].first
+                prefs.perRow = perRow
+                preview()
+            }
+            Choice(
+                "Small tiles per row", SWITCH_PER_ROW.map { it.second },
+                SWITCH_PER_ROW.indexOfFirst { it.first == switchPerRow },
+            ) {
+                switchPerRow = SWITCH_PER_ROW[it].first
+                prefs.switchPerRow = switchPerRow
+                preview()
+            }
+            Note("Small tiles are switches, buttons and selects. With a number they get their own block below the lights.")
         }
-        Choice(
-            "Small tiles per row", SWITCH_PER_ROW.map { it.second },
-            SWITCH_PER_ROW.indexOfFirst { it.first == switchPerRow },
-        ) {
-            switchPerRow = SWITCH_PER_ROW[it].first
-            prefs.switchPerRow = switchPerRow
-        }
-        Note("Small tiles are switches, buttons and selects. With a number they get their own block below the lights.")
         Choice("Gap from screen edge", EDGE_GAPS.map { it.second }, EDGE_GAPS.indexOfFirst { it.first == edgeGap }) {
             edgeGap = EDGE_GAPS[it].first
             prefs.edgeGap = edgeGap
+            preview()
         }
-        Item("Preview", if (serviceEnabled) "Show or hide the overlay now" else "Enable the accessibility service first (Remote)") {
-            LightBarService.instance?.toggle()
+        Item(
+            "Preview",
+            if (serviceEnabled) "Show the overlay while you change settings here; OK again hides it"
+            else "Enable the accessibility service first (Remote)",
+        ) {
+            LightBarService.instance?.togglePreview()
         }
     }
 
@@ -603,7 +646,11 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                     Label(ref.name, 16.sp, Color.White, weight = FontWeight.Medium)
                 }
                 Label(
-                    if (ref.kind == Kind.LIGHT) "${ref.id}  ·  Updates: ${rate.second}" else ref.id,
+                    listOfNotNull(
+                        ref.id,
+                        "Updates: ${rate.second}".takeIf { ref.kind == Kind.LIGHT },
+                        "Size: ${ref.tileSize.label}".takeIf { grid },
+                    ).joinToString("  ·  "),
                     12.sp, Color.White.copy(alpha = 0.6f),
                 )
             }
@@ -633,6 +680,10 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
             // Switches and buttons send a single command per press, so there is nothing to throttle.
             if (ref.kind == Kind.LIGHT) {
                 IconAction(R.drawable.ic_schedule, "Updates: ${rate.second}", onClick = { cycleRate(ref) })
+            }
+            // Sizes only matter in the grid layout.
+            if (grid) {
+                IconAction(R.drawable.ic_size, "Size: ${ref.tileSize.label}", onClick = { cycleSize(ref) })
             }
             val renameFocus = remember { FocusRequester() }
             LaunchedEffect(refocus) {
@@ -819,6 +870,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                                     .clickable(remember { MutableInteractionSource() }, indication = null) {
                                         anchor = spot
                                         prefs.anchor = spot
+                                        preview()
                                     },
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1005,6 +1057,10 @@ private const val HELP_TEXT =
         "Left / Right: tap for 1 %, hold to sweep\n" +
         "Up / Down: brightness or warmth\n" +
         "OK or Back: done\n\n" +
+        "Grid layout\n\n" +
+        "With Look → Layout → Grid, every item gets a size (S, M, L, Wide) with the size " +
+        "button on the Items page. The D-Pad moves to the nearest tile in that direction. " +
+        "On a Wide light, Left / Right change the brightness right away.\n\n" +
         "Names\n\n" +
         "The pencil next to an item renames it for the overlay only. " +
         "Clear the name to get the Home Assistant name back.\n\n" +

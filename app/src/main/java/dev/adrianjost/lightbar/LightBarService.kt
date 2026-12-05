@@ -58,6 +58,8 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
     private val lastCommand = HashMap<String, Long>()
 
     private var overlay: View? = null
+    /** The overlay is open as a passive preview for the settings screen. */
+    private var previewing = false
     private var overlayOwner: OverlayLifecycleOwner? = null
     private var hiding = false
 
@@ -109,6 +111,16 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
         }
     }
 
+    /**
+     * Called by the settings screen after items or the look changed: if the overlay is open
+     * (Preview), it shows the change right away, so sizes and layouts can be tried out live.
+     */
+    fun refreshIfShown() {
+        if (overlay == null || hiding) return
+        loadConfig()
+        scheduleAutoHide()
+    }
+
     /** Called by the settings screen after the trigger buttons were edited. */
     fun reloadTriggerKeys() {
         triggerKeys = prefs.triggerKeys.toSet()
@@ -145,7 +157,8 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
             if (event.action == KeyEvent.ACTION_UP) swallowKey = 0
             return true
         }
-        val visible = overlay != null && !hiding
+        // A settings preview is only shown, the keys stay with the settings screen.
+        val visible = overlay != null && !hiding && !previewing
 
         if (visible && code in NAV_KEYS) {
             if (event.action == KeyEvent.ACTION_DOWN) ownedKeys.add(code) else ownedKeys.remove(code)
@@ -261,6 +274,10 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
     private fun moveSelection(dx: Int, dy: Int) {
         // A held Left/Right must not carry on adjusting the newly selected light.
         stopHold()
+        if (ui.grid) {
+            gridNeighbor(ui.cells, ui.selected, dx, dy)?.let { ui.selected = it }
+            return
+        }
         val rows = ui.rows
         if (rows.isEmpty()) return
         val row = rows.indexOfFirst { ui.selected in it.indices }
@@ -492,7 +509,31 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
     // -------------------------------------------------------------- overlay
 
     fun toggle() {
-        if (overlay != null && !hiding) hide() else show()
+        if (overlay != null && !hiding) {
+            hide()
+        } else {
+            previewing = false
+            show()
+        }
+    }
+
+    /**
+     * Shows the overlay for the settings screen without taking over the remote: the D-Pad keeps
+     * working in the settings, and the overlay follows their changes ([refreshIfShown]) and stays
+     * open until the preview is switched off or the settings are left.
+     */
+    fun togglePreview() {
+        if (overlay != null && !hiding) {
+            hide()
+        } else {
+            previewing = true
+            show()
+        }
+    }
+
+    /** Ends a running preview, e.g. when the settings screen goes away. */
+    fun endPreview() {
+        if (previewing) hide()
     }
 
     private fun show() {
@@ -532,6 +573,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
     private fun hide() {
         if (overlay == null || hiding) return
         hiding = true
+        previewing = false
         stopHold()
         flushSends()
         handler.removeCallbacks(autoHide)
@@ -553,7 +595,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
     private fun scheduleAutoHide() {
         handler.removeCallbacks(autoHide)
         val seconds = prefs.autoCloseSeconds
-        if (seconds > 0) handler.postDelayed(autoHide, seconds * 1000L)
+        if (seconds > 0 && !previewing) handler.postDelayed(autoHide, seconds * 1000L)
     }
 
     /** Re-reads settings so changes apply the next time the overlay opens. */
@@ -563,6 +605,8 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
         ui.square = prefs.cardStyle == CardStyle.SQUARE
         ui.perRow = prefs.perRow
         ui.switchPerRow = prefs.switchPerRow
+        ui.grid = prefs.grid
+        ui.gridColumns = prefs.gridColumns
         ui.edgeGap = prefs.edgeGap
         ui.message = when {
             prefs.url.isBlank() || prefs.token.isBlank() -> "Open the Couchdeck app to connect Home Assistant"
@@ -574,7 +618,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
             // A value that is still waiting to be sent (slow update rate) or was just sent must
             // survive reopening the overlay, otherwise the older Home Assistant state would go out.
             val recent = ref.id in pendingSends || now < (lockedUntil[ref.id] ?: 0)
-            ui.lights.firstOrNull { recent && it.id == ref.id }?.copy(name = ref.name)
+            ui.lights.firstOrNull { recent && it.id == ref.id }?.copy(name = ref.name, size = ref.tileSize)
                 ?: parseLight(ref, states[ref.id])
         }
         ui.lights.clear()

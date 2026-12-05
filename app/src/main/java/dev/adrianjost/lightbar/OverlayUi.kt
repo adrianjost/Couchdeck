@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -54,12 +55,14 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
@@ -72,6 +75,8 @@ private val PanelPadding = 12.dp
 private val TileGap = 10.dp
 /** The focus ring sits this far outside the selected tile. */
 private val RingGap = 4.dp
+/** Edge length of one grid cell in the grid layout; smaller only if the grid would not fit. */
+private val GridCell = 64.dp
 /** Narrowest a switch card may get, so its name stays readable. */
 private val MinChipWidth = 120.dp
 
@@ -82,6 +87,69 @@ private val MinChipWidth = 120.dp
  * @property chips true for the compact switch/button block below the lights
  */
 data class TileRow(val indices: List<Int>, val capacity: Int, val chips: Boolean)
+
+/** Where a tile sits in the grid layout, in cells. */
+data class Cell(val row: Int, val col: Int, val w: Int, val h: Int)
+
+/**
+ * Places tiles of the given sizes on a grid of [columns], in order, each at the first free spot
+ * that fits when scanning row by row ("dense" packing). Small tiles fill gaps that a big tile
+ * left, so the order in settings is kept as far as the sizes allow.
+ */
+fun packGrid(sizes: List<TileSize>, columns: Int): List<Cell> {
+    val taken = ArrayList<BooleanArray>()
+    fun isFree(r: Int, c: Int, w: Int, h: Int): Boolean {
+        for (rr in r until r + h) for (cc in c until c + w) {
+            if (rr < taken.size && taken[rr][cc]) return false
+        }
+        return true
+    }
+    fun place(w: Int, h: Int): Cell {
+        var r = 0
+        while (true) {
+            for (c in 0..columns - w) if (isFree(r, c, w, h)) {
+                for (rr in r until r + h) {
+                    while (taken.size <= rr) taken.add(BooleanArray(columns))
+                    for (cc in c until c + w) taken[rr][cc] = true
+                }
+                return Cell(r, c, w, h)
+            }
+            r++
+        }
+    }
+    return sizes.map { size -> place(if (size.w == 0) columns else minOf(size.w, columns), size.h) }
+}
+
+/**
+ * The tile a D-Pad press moves to in the grid layout: the nearest tile in that direction that
+ * overlaps the current one sideways (for Left/Right: shares a row). Up/Down falls back to the
+ * nearest tile below/above at all, so a row of small tiles is always reachable. Among equally
+ * near tiles the one overlapping most wins (from a full-width tile: the biggest one below),
+ * then the one whose centre is closest.
+ */
+fun gridNeighbor(cells: List<Cell>, from: Int, dx: Int, dy: Int): Int? {
+    val a = cells.getOrNull(from) ?: return null
+    fun overlap(a0: Int, a1: Int, b0: Int, b1: Int) = minOf(a1, b1) - maxOf(a0, b0)
+    data class Candidate(val index: Int, val gap: Int, val overlap: Int, val offset: Int)
+    val candidates = cells.indices.filter { it != from }.mapNotNull { i ->
+        val b = cells[i]
+        val gap = when {
+            dx > 0 -> b.col - (a.col + a.w)
+            dx < 0 -> a.col - (b.col + b.w)
+            dy > 0 -> b.row - (a.row + a.h)
+            else -> a.row - (b.row + b.h)
+        }
+        if (gap < 0) return@mapNotNull null
+        if (dx != 0) {
+            Candidate(i, gap, overlap(a.row, a.row + a.h, b.row, b.row + b.h), kotlin.math.abs(b.row * 2 + b.h - a.row * 2 - a.h))
+        } else {
+            Candidate(i, gap, overlap(a.col, a.col + a.w, b.col, b.col + b.w), kotlin.math.abs(b.col * 2 + b.w - a.col * 2 - a.w))
+        }
+    }
+    val aligned = candidates.filter { it.overlap > 0 }
+    val pool = aligned.ifEmpty { if (dy != 0) candidates else emptyList() }
+    return pool.minWithOrNull(compareBy({ it.gap }, { -it.overlap }, { it.offset }, { it.index }))?.index
+}
 
 /** Everything the overlay draws. Mutated by [LightBarService], observed by Compose. */
 class OverlayUiState {
@@ -98,6 +166,9 @@ class OverlayUiState {
     /** Switch/button cards per row in their own block; 0 mixes them into the light grid. */
     var switchPerRow by mutableIntStateOf(0)
     var edgeGap by mutableIntStateOf(24)
+    /** Grid layout with per-tile sizes instead of rows. */
+    var grid by mutableStateOf(false)
+    var gridColumns by mutableIntStateOf(4)
     /** Shown instead of the lights, e.g. when setup is incomplete. */
     var message by mutableStateOf<String?>(null)
     val shown = MutableTransitionState(false)
@@ -120,9 +191,20 @@ class OverlayUiState {
                 others.chunked(switchPerRow).map { TileRow(it, switchPerRow, chips = true) }
         }
 
-    /** How many tiles fit in the row of the selected tile. */
+    /** Grid position of each tile, in [lights] order, for the grid layout. */
+    val cells: List<Cell>
+        get() = packGrid(lights.map { it.size }, gridColumns)
+
+    /**
+     * How many tiles fit in the row of the selected tile. In the grid, a full-width tile counts
+     * as a single column, so Left/Right adjusts it like a light in a one-per-row list.
+     */
     val selectedColumns: Int
-        get() = rows.firstOrNull { selected in it.indices }?.capacity ?: 1
+        get() = if (grid) {
+            if (cells.getOrNull(selected)?.w == gridColumns) 1 else gridColumns
+        } else {
+            rows.firstOrNull { selected in it.indices }?.capacity ?: 1
+        }
 }
 
 @Composable
@@ -201,7 +283,27 @@ private fun Panel(ui: OverlayUiState) {
             chipColumns?.let { span(it, MinChipWidth) } ?: 0.dp,
         ).coerceAtMost(screen)
         fun tileWidth(capacity: Int): Dp = (block - TileGap * (capacity - 1)) / capacity
-        Column(
+        if (ui.grid) {
+            val columnsInGrid = ui.gridColumns
+            val cell = ((screen - TileGap * (columnsInGrid - 1)) / columnsInGrid).coerceAtMost(GridCell)
+            GridTiles(ui, ui.cells, cell)
+            // Warmth and options open below the grid instead of inside the tile, so the grid
+            // never reflows while adjusting.
+            val detail = ui.lights.getOrNull(ui.selected)
+                ?.takeIf { ui.controlling && (it.supportsTemp || it.kind == Kind.SELECT) }
+            AnimatedVisibility(
+                visible = detail != null,
+                enter = expandVertically(spring(dampingRatio = 0.8f, stiffness = 600f)) + fadeIn(tween(150)),
+                exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+            ) {
+                Box(Modifier.width(cell * columnsInGrid + TileGap * (columnsInGrid - 1))) {
+                    detail?.let {
+                        if (it.kind == Kind.SELECT) OptionRow(it, ui.choice)
+                        else WarmthRow(it, compact = false, dimmed = ui.param != Param.WARMTH)
+                    }
+                }
+            }
+        } else Column(
             verticalArrangement = Arrangement.spacedBy(TileGap),
             // A shorter last row lines up with the side of the screen the panel is anchored to.
             horizontalAlignment = when (ui.anchor.col) {
@@ -232,7 +334,7 @@ private fun Panel(ui: OverlayUiState) {
         val current = ui.lights.getOrNull(ui.selected)
         val canWarm = current?.supportsTemp == true
         // A single column of square cards is too narrow for one line, so the hint is stacked there.
-        val narrow = square && columns == 1
+        val narrow = (square && columns == 1) || (ui.grid && ui.gridColumns <= 3)
         val gap = if (narrow) "\n" else "   ·   "
         val hint = when {
             current?.kind == Kind.ACTION -> "OK  ${current.actionLabel}"
@@ -255,6 +357,38 @@ private fun Panel(ui: OverlayUiState) {
     }
 }
 
+/** The tiles of the grid layout, each placed and sized by its [Cell]. */
+@Composable
+private fun GridTiles(ui: OverlayUiState, cells: List<Cell>, cell: Dp) {
+    Layout(
+        content = {
+            ui.lights.forEachIndexed { i, light ->
+                key(light.id) {
+                    val size = cells.getOrNull(i)
+                    LightTile(
+                        light, i == ui.selected, ui.controlling, ui.param, ui.choice,
+                        card = size != null && size.h > 1 || size?.w == 1, Modifier,
+                        mini = size?.w == 1 && size.h == 1, fill = true, inlineDetails = false,
+                    )
+                }
+            }
+        },
+    ) { measurables, _ ->
+        val cellPx = cell.roundToPx()
+        val gapPx = TileGap.roundToPx()
+        fun span(cells: Int) = cells * cellPx + (cells - 1) * gapPx
+        val placeables = measurables.mapIndexed { i, m ->
+            val c = cells[i]
+            m.measure(Constraints.fixed(span(c.w), span(c.h)))
+        }
+        val columns = ui.gridColumns
+        val rows = cells.maxOfOrNull { it.row + it.h } ?: 0
+        layout(span(columns), if (rows == 0) 0 else span(rows)) {
+            placeables.forEachIndexed { i, p -> p.place(cells[i].col * (cellPx + gapPx), cells[i].row * (cellPx + gapPx)) }
+        }
+    }
+}
+
 @Composable
 private fun LightTile(
     light: Light,
@@ -264,6 +398,12 @@ private fun LightTile(
     choice: Int,
     card: Boolean,
     modifier: Modifier,
+    /** Smallest grid tile: icon and name only. */
+    mini: Boolean = false,
+    /** Fill the size given by the grid instead of the natural tile height. */
+    fill: Boolean = false,
+    /** Open warmth and options inside the tile; the grid shows them below itself instead. */
+    inlineDetails: Boolean = true,
 ) {
     val active = selected && controlling
     // The selected tile is fully opaque, ringed and slightly larger; the others step back.
@@ -287,16 +427,16 @@ private fun LightTile(
             scaleY = scale
         }
     ) {
-        BrightnessRow(light, selected, card, dimmed = active && light.supportsTemp && param == Param.WARMTH)
+        BrightnessRow(light, selected, card, dimmed = active && light.supportsTemp && param == Param.WARMTH, mini, fill)
         AnimatedVisibility(
-            visible = active && light.supportsTemp,
+            visible = inlineDetails && active && light.supportsTemp,
             enter = expandVertically(spring(dampingRatio = 0.8f, stiffness = 600f)) + fadeIn(tween(150)),
             exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
         ) {
             WarmthRow(light, compact = card, dimmed = param != Param.WARMTH)
         }
         AnimatedVisibility(
-            visible = active && light.kind == Kind.SELECT,
+            visible = inlineDetails && active && light.kind == Kind.SELECT,
             enter = expandVertically(spring(dampingRatio = 0.8f, stiffness = 600f)) + fadeIn(tween(150)),
             exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
         ) {
@@ -334,7 +474,14 @@ private fun OptionRow(light: Light, choice: Int) {
 
 /** The tile itself is the slider: the filled part of the pill is the brightness. */
 @Composable
-private fun BrightnessRow(light: Light, selected: Boolean, card: Boolean, dimmed: Boolean) {
+private fun BrightnessRow(
+    light: Light,
+    selected: Boolean,
+    card: Boolean,
+    dimmed: Boolean,
+    mini: Boolean = false,
+    fillHeight: Boolean = false,
+) {
     val fraction by animateFloatAsState(light.fraction, spring(dampingRatio = 1f, stiffness = 700f), label = "fill")
     // On/brightness is always the solid white fill, on every tile; whether a tile is selected is
     // shown separately by the ring, so "on" and "focused" never look alike.
@@ -363,12 +510,18 @@ private fun BrightnessRow(light: Light, selected: Boolean, card: Boolean, dimmed
                 )
             }
             .fillMaxWidth()
-            .height(
-                when {
-                    card && compact -> 64.dp
-                    card -> 104.dp
-                    compact -> 40.dp
-                    else -> 56.dp
+            .then(
+                if (fillHeight) {
+                    Modifier.fillMaxHeight()
+                } else {
+                    Modifier.height(
+                        when {
+                            card && compact -> 64.dp
+                            card -> 104.dp
+                            compact -> 40.dp
+                            else -> 56.dp
+                        }
+                    )
                 }
             )
             .clip(shape)
@@ -376,20 +529,42 @@ private fun BrightnessRow(light: Light, selected: Boolean, card: Boolean, dimmed
             .drawBehind { drawRect(fill, size = Size(size.width * fraction, size.height)) }
     ) {
         // Text is drawn twice and clipped at the fill edge: white on the track, dark on the fill.
-        TileContent(light, Color.White, card, Modifier.drawWithContent {
+        TileContent(light, Color.White, card, mini, Modifier.drawWithContent {
             clipRect(left = size.width * fraction) { this@drawWithContent.drawContent() }
         })
-        TileContent(light, Ink, card, Modifier.drawWithContent {
+        TileContent(light, Ink, card, mini, Modifier.drawWithContent {
             clipRect(right = size.width * fraction) { this@drawWithContent.drawContent() }
         })
     }
 }
 
 @Composable
-private fun TileContent(light: Light, color: Color, card: Boolean, modifier: Modifier) {
+private fun TileContent(light: Light, color: Color, card: Boolean, mini: Boolean, modifier: Modifier) {
     val compact = light.kind != Kind.LIGHT
     val nameSize = if (compact) 13.sp else 15.sp
     val valueSize = if (compact) 12.sp else 14.sp
+    if (mini) {
+        // One grid cell: icon and one short line. A select shows its option, an unreachable
+        // entity says so; everything else shows its name, the fill tells on/off.
+        Column(
+            modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Image(
+                painter = painterResource(light.icon),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                colorFilter = ColorFilter.tint(color),
+            )
+            Spacer(Modifier.height(4.dp))
+            Label(
+                if (!light.available || light.kind == Kind.SELECT) light.valueText else light.name,
+                10.sp, color, Modifier.fillMaxWidth(), FontWeight.Medium, align = TextAlign.Center,
+            )
+        }
+        return
+    }
     if (card) {
         // Card: icon and value on top, name along the bottom.
         Column(

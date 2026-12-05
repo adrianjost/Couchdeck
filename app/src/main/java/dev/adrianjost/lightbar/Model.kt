@@ -31,6 +31,22 @@ val SWITCH_PER_ROW = listOf(0 to "Like lights", 2 to "2", 3 to "3", 4 to "4")
 private const val BACKUP_APP = "couchdeck"
 private const val BACKUP_VERSION = 1
 
+/**
+ * Size of a tile in the grid layout, in grid cells. [WIDE] spans the whole grid width ([w] = 0).
+ * Like the control centers on phones: small buttons, wider tiles with a value, big squares.
+ */
+enum class TileSize(val label: String, val w: Int, val h: Int) {
+    S("S", 1, 1), M("M", 2, 1), L("L", 2, 2), WIDE("Wide", 0, 1);
+
+    companion object {
+        /** Lights start as full-width sliders, everything else as two-cell tiles. */
+        fun default(kind: Kind) = if (kind == Kind.LIGHT) WIDE else M
+    }
+}
+
+/** Columns of the grid layout. */
+val GRID_COLUMNS = listOf(3 to "3", 4 to "4", 5 to "5", 6 to "6")
+
 /** Distance between the panel and the screen edge, in dp. */
 val EDGE_GAPS = listOf(0 to "None", 12 to "Small", 24 to "Medium", 48 to "Large")
 
@@ -80,8 +96,15 @@ val UPDATE_RATES = listOf(200 to "Live", 500 to "After 0.5 s", 1000 to "After 1 
  * @property name short display name, editable from the phone setup page
  * @property intervalMs one of [UPDATE_RATES]: live rate limit, or how long the value must rest before it is sent
  */
-data class LightRef(val id: String, val name: String, val intervalMs: Int = UPDATE_RATES[0].first) {
+data class LightRef(
+    val id: String,
+    val name: String,
+    val intervalMs: Int = UPDATE_RATES[0].first,
+    /** Size in the grid layout; null uses the default for its kind. */
+    val size: TileSize? = null,
+) {
     val kind: Kind get() = kindOf(id) ?: Kind.LIGHT
+    val tileSize: TileSize get() = size ?: TileSize.default(kind)
 }
 
 /** Display state of one tile in the overlay. Switches and buttons reuse it without brightness. */
@@ -89,6 +112,8 @@ data class Light(
     val id: String,
     val name: String,
     val kind: Kind = kindOf(id) ?: Kind.LIGHT,
+    /** Size in the grid layout. */
+    val size: TileSize = TileSize.default(kind),
     val known: Boolean = false,
     val available: Boolean = false,
     val on: Boolean = false,
@@ -136,7 +161,7 @@ data class Light(
 
 /** Builds a [Light] from a Home Assistant state object. */
 fun parseLight(ref: LightRef, state: JSONObject?): Light {
-    if (state == null) return Light(ref.id, ref.name)
+    if (state == null) return Light(ref.id, ref.name, size = ref.tileSize)
     val attrs = state.optJSONObject("attributes") ?: JSONObject()
     val value = state.optString("state")
     val kind = kindOf(ref.id) ?: Kind.LIGHT
@@ -144,6 +169,7 @@ fun parseLight(ref: LightRef, state: JSONObject?): Light {
         return Light(
             id = ref.id,
             name = ref.name,
+            size = ref.tileSize,
             known = true,
             // Buttons report the time of their last press as state, so anything but unavailable counts.
             available = when (kind) {
@@ -166,6 +192,7 @@ fun parseLight(ref: LightRef, state: JSONObject?): Light {
     return Light(
         id = ref.id,
         name = ref.name,
+        size = ref.tileSize,
         known = true,
         available = value == "on" || value == "off",
         on = value == "on",
@@ -244,14 +271,35 @@ class Prefs(context: Context) {
             val arr = JSONArray(sp.getString("lights", "[]"))
             (0 until arr.length()).map {
                 val o = arr.getJSONObject(it)
-                LightRef(o.getString("id"), o.getString("name"), o.optInt("interval", UPDATE_RATES[0].first))
+                itemFromJson(o)
             }
         }.getOrDefault(emptyList())
         set(v) {
             val arr = JSONArray()
-            v.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name).put("interval", it.intervalMs)) }
+            v.forEach { arr.put(itemToJson(it)) }
             sp.edit().putString("lights", arr.toString()).apply()
         }
+
+    /** Grid layout with per-item sizes instead of the row layout. */
+    var grid: Boolean
+        get() = sp.getBoolean("grid", false)
+        set(v) = sp.edit().putBoolean("grid", v).apply()
+
+    /** One of [GRID_COLUMNS]. */
+    var gridColumns: Int
+        get() = sp.getInt("gridColumns", 4)
+        set(v) = sp.edit().putInt("gridColumns", v).apply()
+
+    private fun itemToJson(ref: LightRef) = JSONObject()
+        .put("id", ref.id).put("name", ref.name).put("interval", ref.intervalMs)
+        .apply { ref.size?.let { put("size", it.name) } }
+
+    private fun itemFromJson(o: JSONObject) = LightRef(
+        o.getString("id"),
+        o.optString("name").ifBlank { o.getString("id") },
+        o.optInt("interval", UPDATE_RATES[0].first),
+        TileSize.entries.firstOrNull { it.name == o.optString("size") },
+    )
 
     /**
      * Every setting as JSON, for the backup download on the phone page. The access token is only
@@ -259,7 +307,7 @@ class Prefs(context: Context) {
      */
     fun exportJson(includeToken: Boolean): JSONObject {
         val items = JSONArray()
-        lights.forEach { items.put(JSONObject().put("id", it.id).put("name", it.name).put("interval", it.intervalMs)) }
+        lights.forEach { items.put(itemToJson(it)) }
         return JSONObject()
             .put("app", BACKUP_APP)
             .put("version", BACKUP_VERSION)
@@ -269,6 +317,8 @@ class Prefs(context: Context) {
             .put("cardStyle", cardStyle.name)
             .put("perRow", perRow)
             .put("switchPerRow", switchPerRow)
+            .put("grid", grid)
+            .put("gridColumns", gridColumns)
             .put("edgeGap", edgeGap)
             .put("autoClose", autoCloseSeconds)
             .put("gesture", gesture.name)
@@ -287,9 +337,7 @@ class Prefs(context: Context) {
         if (json.optInt("version", 0) > BACKUP_VERSION) return "This backup is from a newer version, please update the app first."
         val items = json.optJSONArray("items")?.let { arr ->
             (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.mapNotNull { o ->
-                val id = o.optString("id")
-                if (kindOf(id) == null) null
-                else LightRef(id, o.optString("name").ifBlank { id }, o.optInt("interval", UPDATE_RATES[0].first))
+                if (kindOf(o.optString("id")) == null) null else itemFromJson(o)
             }
         }
         if (json.has("url")) url = json.optString("url")
@@ -298,6 +346,8 @@ class Prefs(context: Context) {
         CardStyle.entries.firstOrNull { it.name == json.optString("cardStyle") }?.let { cardStyle = it }
         if (json.has("perRow")) perRow = json.optInt("perRow")
         if (json.has("switchPerRow")) switchPerRow = json.optInt("switchPerRow")
+        if (json.has("grid")) grid = json.optBoolean("grid")
+        if (json.has("gridColumns")) gridColumns = json.optInt("gridColumns")
         if (json.has("edgeGap")) edgeGap = json.optInt("edgeGap")
         if (json.has("autoClose")) autoCloseSeconds = json.optInt("autoClose")
         Gesture.entries.firstOrNull { it.name == json.optString("gesture") }?.let { gesture = it }

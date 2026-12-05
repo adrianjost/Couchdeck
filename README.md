@@ -47,11 +47,24 @@ The overlay closes by itself after 10 seconds without input (configurable under 
 4. **Remote → Trigger buttons** and **gesture**: add one or more remote buttons that open the overlay (useful with several remotes). With *Single press* the button is taken over completely; with *Double press* and *Long press* the app underneath still sees the key.
 5. **Add items**: filter by type (lights, switches, buttons, selects) and by Home Assistant area, then press OK on what you want in the overlay. OK again removes it.
 6. **Items**: everything shown in the overlay, in overlay order. Each item has icon buttons (the focused one shows its label): **Move** (OK to pick it up, Up/Down to carry it, OK to drop), **Updates** (lights only; Live sends while you slide; After 0.5 s / 1 s / 3 s waits until the value has rested that long, or until you confirm with OK or close the overlay; two commands to a light are never closer together than that time), **Rename** (TV keyboard: Done saves, Back cancels, an empty name restores the Home Assistant name) and **Remove**.
-7. **Look**: the **position** (any corner or edge centre), the **card style** (wide rows or compact square cards), **lights per row** (1, 2, 3 or all), **small tiles per row** (*Like lights* mixes switches, buttons and selects into the light grid; 2, 3 or 4 gives them their own block of compact cards below the lights, as wide as the light tiles) and the gap from the screen edge.
+7. **Look**: the **position** (any corner or edge centre) and the **layout**: *Rows* or *Grid* (see below). For rows: the **card style** (wide rows or compact square cards), **lights per row** (1, 2, 3 or all), **small tiles per row** (*Like lights* mixes switches, buttons and selects into the light grid; 2, 3 or 4 gives them their own block of compact cards below the lights, as wide as the light tiles) and the gap from the screen edge.
+
+## Grid layout
+
+With **Look → Layout → Grid** the overlay works like the control centers on phones: a grid of 3 to 6 columns, and every item gets a size with the size button on the Items page:
+
+| Size | Cells | Good for |
+| --- | --- | --- |
+| S | 1 × 1 | Switches and buttons (icon and name; a select shows its option) |
+| M | 2 × 1 | Switches with their state, selects (default for everything but lights) |
+| L | 2 × 2 | A light as a big card |
+| Wide | whole row | Light sliders (default for lights) |
+
+Tiles are placed in your order, each at the first free spot that fits, so small tiles move up into gaps a bigger tile left. The D-Pad moves to the nearest tile in that direction. On a Wide tile Left/Right adjusts right away, like in a one-per-row list. Warmth and select options open below the grid, so it never reflows. **Preview** on the Look page shows the overlay without taking over the remote, so you can watch size and layout changes live.
 
 ## Backup
 
-**Backup → Back up or restore with your phone** opens the phone page. There you can download your settings as `couchdeck-backup.json` (connection, items with names, layout, remote buttons), optionally with the access token, and restore such a file. A backup without token keeps the token that is already set on the TV.
+**Backup → Back up or restore with your phone** opens the phone page. There you can download your settings as `couchdeck-backup.json` (connection, items with names and sizes, layout, remote buttons), optionally with the access token, and restore such a file. A backup without token keeps the token that is already set on the TV.
 
 ## Triggering from other apps
 
