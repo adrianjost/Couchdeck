@@ -107,6 +107,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
     private var grid by mutableStateOf(false)
     private var gridColumns by mutableIntStateOf(4)
     private var edgeGap by mutableIntStateOf(24)
+    private var scale by mutableIntStateOf(100)
     private var autoClose by mutableIntStateOf(10)
     private var gesture by mutableStateOf(Gesture.HOLD)
     private val triggerKeys = mutableStateListOf<Int>()
@@ -167,6 +168,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
         grid = prefs.grid
         gridColumns = prefs.gridColumns
         edgeGap = prefs.edgeGap
+        scale = prefs.scale
         autoClose = prefs.autoCloseSeconds
         gesture = prefs.gesture
         triggerKeys.clear()
@@ -585,6 +587,11 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                 preview()
             }
             Note("Small tiles are switches, buttons and selects. With a number they get their own block below the lights.")
+        }
+        Choice("Size", SCALES.map { it.second }, SCALES.indexOfFirst { it.first == scale }.coerceAtLeast(0)) {
+            scale = SCALES[it].first
+            prefs.scale = scale
+            preview()
         }
         Choice("Gap from screen edge", EDGE_GAPS.map { it.second }, EDGE_GAPS.indexOfFirst { it.first == edgeGap }) {
             edgeGap = EDGE_GAPS[it].first

@@ -611,6 +611,7 @@ class LightBarService : AccessibilityService(), HaClient.Listener {
         ui.grid = prefs.grid
         ui.gridColumns = prefs.gridColumns
         ui.edgeGap = prefs.edgeGap
+        ui.scale = prefs.scale
         ui.message = when {
             prefs.url.isBlank() || prefs.token.isBlank() -> "Open the Couchdeck app to connect Home Assistant"
             refs.isEmpty() -> "Open the Couchdeck app to choose what to show"

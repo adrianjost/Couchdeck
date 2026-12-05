@@ -47,7 +47,7 @@ The overlay closes by itself after 10 seconds without input (configurable under 
 4. **Remote → Trigger buttons** and **gesture**: add one or more remote buttons that open the overlay (useful with several remotes). With *Single press* the button is taken over completely; with *Double press* and *Long press* the app underneath still sees the key.
 5. **Add items**: filter by type (lights, switches, buttons, selects) and by Home Assistant area, then press OK on what you want in the overlay. OK again removes it.
 6. **Items**: everything shown in the overlay, in overlay order. Each item has icon buttons (the focused one shows its label): **Move** (OK to pick it up, Up/Down to carry it, OK to drop), **Updates** (lights only; Live sends while you slide; After 0.5 s / 1 s / 3 s waits until the value has rested that long, or until you confirm with OK or close the overlay; two commands to a light are never closer together than that time), **Rename** (TV keyboard: Done saves, Back cancels, an empty name restores the Home Assistant name) and **Remove**.
-7. **Look**: the **position** (any corner or edge centre) and the **layout**: *Rows* or *Grid* (see below). For rows: the **card style** (wide rows or compact square cards), **lights per row** (1, 2, 3 or all), **small tiles per row** (*Like lights* mixes switches, buttons and selects into the light grid; 2, 3 or 4 gives them their own block of compact cards below the lights, as wide as the light tiles) and the gap from the screen edge.
+7. **Look**: the **position** (any corner or edge centre) and the **layout**: *Rows* or *Grid* (see below). For rows: the **card style** (wide rows or compact square cards), **lights per row** (1, 2, 3 or all), **small tiles per row** (*Like lights* mixes switches, buttons and selects into the light grid; 2, 3 or 4 gives them their own block of compact cards below the lights, as wide as the light tiles) and the gap from the screen edge. **Size** scales the whole overlay (75 % to 150 %).
 
 ## Grid layout
 
@@ -56,7 +56,7 @@ With **Look → Layout → Grid** the overlay works like the control centers on 
 | Size | Cells | Good for |
 | --- | --- | --- |
 | S | 1 × 1 | Switches and buttons (icon and name; a select shows its option) |
-| M | 2 × 1 | Switches with their state, selects (default for everything but lights) |
+| M | 2 × 1 | Switches and buttons with a longer name (like S, the fill shows the state), selects with name and option (default for everything but lights) |
 | L | 2 × 2 | A light as a big card |
 | Wide | whole row | Light sliders (default for lights) |
 

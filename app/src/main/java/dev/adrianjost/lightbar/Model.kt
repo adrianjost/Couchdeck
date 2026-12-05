@@ -48,6 +48,9 @@ enum class TileSize(val label: String, val w: Int, val h: Int) {
 val GRID_COLUMNS = listOf(3 to "3", 4 to "4", 5 to "5", 6 to "6")
 
 /** Distance between the panel and the screen edge, in dp. */
+/** Overlay size in percent. */
+val SCALES = listOf(75, 85, 100, 115, 130, 150).map { it to "$it %" }
+
 val EDGE_GAPS = listOf(0 to "None", 12 to "Small", 24 to "Medium", 48 to "Large")
 
 /** Seconds without input after which the overlay closes itself; 0 keeps it open. */
@@ -251,6 +254,10 @@ class Prefs(context: Context) {
         get() = sp.getInt("edgeGap", 24)
         set(v) = sp.edit().putInt("edgeGap", v).apply()
 
+    var scale: Int
+        get() = sp.getInt("scale", 100)
+        set(v) = sp.edit().putInt("scale", v).apply()
+
     var autoCloseSeconds: Int
         get() = sp.getInt("autoClose", 10)
         set(v) = sp.edit().putInt("autoClose", v).apply()
@@ -320,6 +327,7 @@ class Prefs(context: Context) {
             .put("grid", grid)
             .put("gridColumns", gridColumns)
             .put("edgeGap", edgeGap)
+            .put("scale", scale)
             .put("autoClose", autoCloseSeconds)
             .put("gesture", gesture.name)
             .put("triggerKeys", JSONArray(triggerKeys))
@@ -349,6 +357,7 @@ class Prefs(context: Context) {
         if (json.has("grid")) grid = json.optBoolean("grid")
         if (json.has("gridColumns")) gridColumns = json.optInt("gridColumns")
         if (json.has("edgeGap")) edgeGap = json.optInt("edgeGap")
+        if (json.has("scale")) scale = json.optInt("scale", 100)
         if (json.has("autoClose")) autoCloseSeconds = json.optInt("autoClose")
         Gesture.entries.firstOrNull { it.name == json.optString("gesture") }?.let { gesture = it }
         json.optJSONArray("triggerKeys")?.let { arr -> triggerKeys = (0 until arr.length()).map { arr.optInt(it) }.filter { it != 0 } }

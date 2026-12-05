@@ -43,6 +43,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.style.TextMotion
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.basicMarquee
@@ -175,6 +180,9 @@ class OverlayUiState {
     /** Switch/button cards per row in their own block; 0 mixes them into the light grid. */
     var switchPerRow by mutableIntStateOf(0)
     var edgeGap by mutableIntStateOf(24)
+
+    /** Size of the whole panel in percent. */
+    var scale by mutableIntStateOf(100)
     /** Grid layout with per-tile sizes instead of rows. */
     var grid by mutableStateOf(false)
     var gridColumns by mutableIntStateOf(4)
@@ -216,7 +224,7 @@ class OverlayUiState {
         }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalTextApi::class)
 @Composable
 fun Label(
     text: String,
@@ -242,7 +250,12 @@ fun Label(
         } else {
             modifier
         },
-        style = TextStyle(color = color, fontSize = size, fontWeight = weight, textAlign = align),
+        // Animated text motion turns off glyph hinting and pixel snapping, which otherwise make
+        // the letters wobble against each other while the text scrolls.
+        style = TextStyle(
+            color = color, fontSize = size, fontWeight = weight, textAlign = align,
+            textMotion = if (scroll) TextMotion.Animated else TextMotion.Static,
+        ),
         maxLines = if (scroll) 1 else maxLines,
         overflow = if (scroll) TextOverflow.Clip else TextOverflow.Ellipsis,
     )
@@ -268,7 +281,13 @@ fun LightBarOverlay(ui: OverlayUiState) {
             exit = fadeOut(tween(160)) +
                 if (fromSide) slideOutHorizontally(tween(200), offset) else slideOutVertically(tween(200), offset),
         ) {
-            Panel(ui)
+            // Scaling the density grows or shrinks everything in the panel alike: tiles, text,
+            // gaps and the grid cells.
+            val density = LocalDensity.current
+            val factor = ui.scale / 100f
+            CompositionLocalProvider(LocalDensity provides Density(density.density * factor, density.fontScale)) {
+                Panel(ui)
+            }
         }
     }
 }
@@ -296,7 +315,8 @@ private fun Panel(ui: OverlayUiState) {
         // Light tiles keep their natural size, and the switch cards share the same width below
         // them. If the switch row needs more room, the light tiles widen to match; nothing gets
         // wider than the screen.
-        val screen = LocalConfiguration.current.screenWidthDp.dp - (ui.edgeGap.dp + PanelPadding) * 2
+        // In the panel's own (scaled) dp.
+        val screen = (LocalConfiguration.current.screenWidthDp - ui.edgeGap * 2).dp / (ui.scale / 100f) - PanelPadding * 2
         fun span(count: Int, width: Dp) = width * count + TileGap * (count - 1)
         val lightColumns = rows.firstOrNull { !it.chips }?.capacity
         val chipColumns = rows.firstOrNull { it.chips }?.capacity
@@ -612,7 +632,9 @@ private fun TileContent(
     val compact = light.kind != Kind.LIGHT
     val nameSize = if (compact) 13.sp else 15.sp
     val valueSize = if (compact) 12.sp else 14.sp
-    if (mini) {
+    // S tiles, and M tiles of switches and buttons, show the same: icon and one line. The fill
+    // tells on/off, so the M tile spends its width on the name instead of "On" / "Press".
+    if (mini || (stacked && light.kind != Kind.SELECT)) {
         // One grid cell: icon and one short line. A select shows its option, an unreachable
         // entity says so; everything else shows its name, the fill tells on/off.
         Column(
@@ -623,13 +645,13 @@ private fun TileContent(
             Image(
                 painter = painterResource(light.icon),
                 contentDescription = null,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(if (mini) 20.dp else 22.dp),
                 colorFilter = ColorFilter.tint(color),
             )
             Spacer(Modifier.height(4.dp))
             Label(
                 if (!light.available || light.kind == Kind.SELECT) light.valueText else light.name,
-                10.sp, color, Modifier.fillMaxWidth(), FontWeight.Medium, align = TextAlign.Center, scroll = scroll,
+                if (mini) 10.sp else 13.sp, color, Modifier.fillMaxWidth(), FontWeight.Medium, align = TextAlign.Center, scroll = scroll,
             )
         }
         return
