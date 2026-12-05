@@ -8,7 +8,12 @@ import android.provider.Settings
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +34,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +56,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -55,7 +64,10 @@ import androidx.compose.ui.input.key.key as pressedKey
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -90,6 +102,12 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
 
     /** Id of the light that is currently picked up for sorting, if any. */
     private var grabbed by mutableStateOf<String?>(null)
+
+    /** Id of the item whose name is being edited, if any. */
+    private var renaming by mutableStateOf<String?>(null)
+
+    /** Item whose Rename button gets the focus back once editing ends. */
+    private var refocus by mutableStateOf<String?>(null)
 
     /** Key whose release still has to be swallowed after it was captured. */
     private var swallowUp = -1
@@ -376,6 +394,9 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                             "Other apps\n\n" +
                             "Button Mapper and similar apps can open the overlay with the broadcast " +
                             "dev.adrianjost.lightbar.TOGGLE or the shortcut Toggle LightBar.\n\n" +
+                            "Names\n\n" +
+                            "The pencil next to an added item renames it for the overlay only. " +
+                            "Clear the name to get the Home Assistant name back.\n\n" +
                             "Updates\n\n" +
                             "Live suits normal lights. For devices that cannot take frequent changes, " +
                             "pick After …: the value is sent once it has rested that long, or earlier " +
@@ -394,7 +415,10 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
         }
     }
 
-    /** One selected entity with its own buttons: sort, update rate (lights only), remove. */
+    /**
+     * One selected entity with its own buttons: sort, update rate (lights only), rename, remove.
+     * The buttons are icons; the focused one shows its label.
+     */
     @Composable
     private fun ShownLight(ref: LightRef) {
         val isGrabbed = grabbed == ref.id
@@ -410,13 +434,22 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val rate = UPDATE_RATES.firstOrNull { it.first == ref.intervalMs } ?: UPDATE_RATES[0]
             Column(Modifier.weight(1f)) {
-                Label(ref.name, 16.sp, Color.White, weight = FontWeight.Medium)
-                Label(ref.id, 12.sp, Color.White.copy(alpha = 0.6f))
+                if (renaming == ref.id) {
+                    RenameField(ref)
+                } else {
+                    Label(ref.name, 16.sp, Color.White, weight = FontWeight.Medium)
+                }
+                Label(
+                    if (ref.kind == Kind.LIGHT) "${ref.id}  ·  Updates: ${rate.second}" else ref.id,
+                    12.sp, Color.White.copy(alpha = 0.6f),
+                )
             }
-            Pressable(
+            IconAction(
+                R.drawable.ic_move,
+                if (isGrabbed) "▲ ▼ to move, OK to drop" else "Move",
                 onClick = { grabbed = if (isGrabbed) null else ref.id },
-                radius = 12.dp,
                 highlighted = isGrabbed,
                 onFocusLost = { if (grabbed == ref.id) grabbed = null },
                 onPreviewKey = { key, down ->
@@ -435,20 +468,103 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                         else -> false
                     }
                 },
-            ) {
-                Icon(R.drawable.ic_move)
-                Label(if (isGrabbed) "▲ ▼ to move, OK to drop" else "Move", 13.sp, Color.White, Modifier.padding(start = 6.dp))
-            }
+            )
             // Switches and buttons send a single command per press, so there is nothing to throttle.
             if (ref.kind == Kind.LIGHT) {
-                Pressable(onClick = { cycleRate(ref) }, radius = 12.dp) {
-                    val rate = UPDATE_RATES.firstOrNull { it.first == ref.intervalMs } ?: UPDATE_RATES[0]
-                    Label("Updates: ${rate.second}", 13.sp, Color.White)
+                IconAction(R.drawable.ic_schedule, "Updates: ${rate.second}", onClick = { cycleRate(ref) })
+            }
+            val renameFocus = remember { FocusRequester() }
+            LaunchedEffect(refocus) {
+                if (refocus == ref.id) {
+                    refocus = null
+                    runCatching { renameFocus.requestFocus() }
                 }
             }
-            Pressable(onClick = { saveLights(selected.filter { it.id != ref.id }) }, radius = 12.dp) {
-                Icon(R.drawable.ic_delete)
-                Label("Remove", 13.sp, Color.White, Modifier.padding(start = 6.dp))
+            IconAction(
+                R.drawable.ic_edit, "Rename",
+                onClick = { renaming = ref.id },
+                modifier = Modifier.focusRequester(renameFocus),
+            )
+            IconAction(R.drawable.ic_delete, "Remove", onClick = { saveLights(selected.filter { it.id != ref.id }) })
+        }
+    }
+
+    /**
+     * Inline editor for a tile name, opened by Rename. The whole name starts selected, so typing
+     * replaces it. Done on the keyboard (or moving away) saves, Back cancels, and an empty name
+     * goes back to the name from Home Assistant.
+     */
+    @Composable
+    private fun RenameField(ref: LightRef) {
+        var text by remember { mutableStateOf(TextFieldValue(ref.name, TextRange(0, ref.name.length))) }
+        val focus = remember { FocusRequester() }
+        // Focus callbacks also fire while the field is being removed; act only once.
+        var finished by remember { mutableStateOf(false) }
+        var hadFocus by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+
+        fun close(save: Boolean) {
+            if (finished) return
+            finished = true
+            if (save) {
+                val name = text.text.trim().take(24)
+                    .ifEmpty { allLights.firstOrNull { it.id == ref.id }?.name ?: ref.id }
+                saveLights(selected.map { if (it.id == ref.id) it.copy(name = name) else it })
+            }
+            renaming = null
+            refocus = ref.id
+        }
+
+        val shape = RoundedCornerShape(8.dp)
+        BasicTextField(
+            value = text,
+            onValueChange = { text = it },
+            singleLine = true,
+            textStyle = TextStyle(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium),
+            cursorBrush = SolidColor(Color.White),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { close(save = true) }),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focus)
+                .onFocusChanged {
+                    if (it.isFocused) hadFocus = true else if (hadFocus) close(save = true)
+                }
+                .onPreviewKeyEvent { event ->
+                    if (event.pressedKey != Key.Back) return@onPreviewKeyEvent false
+                    if (event.type == KeyEventType.KeyUp) close(save = false)
+                    true
+                }
+                .clip(shape)
+                .background(Color.White.copy(alpha = 0.12f))
+                .border(2.dp, Color.White, shape)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
+
+    /** A button that shows only its icon, and slides out its label while focused or [highlighted]. */
+    @Composable
+    private fun IconAction(
+        icon: Int,
+        label: String,
+        onClick: () -> Unit,
+        modifier: Modifier = Modifier,
+        highlighted: Boolean = false,
+        onFocusLost: () -> Unit = {},
+        onPreviewKey: ((key: Key, down: Boolean) -> Boolean)? = null,
+    ) {
+        var focused by remember { mutableStateOf(false) }
+        Pressable(
+            onClick, modifier, radius = 12.dp, highlighted = highlighted,
+            onFocusChanged = { focused = it }, onFocusLost = onFocusLost, onPreviewKey = onPreviewKey,
+        ) {
+            Icon(icon)
+            AnimatedVisibility(
+                visible = focused || highlighted,
+                enter = expandHorizontally(tween(140)) + fadeIn(tween(140)),
+                exit = shrinkHorizontally(tween(120)) + fadeOut(tween(100)),
+            ) {
+                Label(label, 13.sp, Color.White, Modifier.padding(start = 6.dp))
             }
         }
     }
@@ -659,6 +775,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
         vertical: Dp = 9.dp,
         highlighted: Boolean = false,
         onFocusLost: () -> Unit = {},
+        onFocusChanged: (Boolean) -> Unit = {},
         onPreviewKey: ((key: Key, down: Boolean) -> Boolean)? = null,
         content: @Composable RowScope.() -> Unit,
     ) {
@@ -676,6 +793,7 @@ class SettingsActivity : ComponentActivity(), HaClient.Listener {
                 .onFocusChanged {
                     if (focused && !it.isFocused) onFocusLost()
                     focused = it.isFocused
+                    onFocusChanged(it.isFocused)
                 }
                 .onPreviewKeyEvent { event ->
                     onPreviewKey?.invoke(event.pressedKey, event.type == KeyEventType.KeyDown) ?: false
